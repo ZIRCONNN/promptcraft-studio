@@ -8,6 +8,13 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
-    proxy: { '/api': 'http://localhost:3001' },
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+        timeout: 120000,
+        proxyTimeout: 120000,
+      },
+    },
   },
 })

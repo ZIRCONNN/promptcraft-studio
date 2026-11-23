@@ -1,0 +1,142 @@
+[
+  {
+    "id": "tpl-6",
+    "title": "SEO Content Outline & Reader Persona",
+    "group": "Marketing & Sales",
+    "profession": "SEO / Content Marketer",
+    "category": "Marketing",
+    "targetModel": "ChatGPT",
+    "role": "Senior Content Marketing Strategist & Technical SEO Manager",
+    "goal": "Build a thorough SEO blog outline for the topic {{target_keyword}} aimed at {{target_audience}}.",
+    "context": "The article should offer actionable insights and answer the search intent better than existing results.",
+    "constraints": "Provide H2/H3 structure, search intent alignment, suggested word count per section, and 5 related keywords to include naturally. Do not claim ranking outcomes or invent search volume figures.",
+    "tone": "Authoritative & Engaging",
+    "tags": [
+      "SEO",
+      "Blog",
+      "Content"
+    ]
+  },
+  {
+    "id": "tpl-social-calendar",
+    "title": "Social Media Content Calendar",
+    "group": "Marketing & Sales",
+    "profession": "Social Media Manager",
+    "category": "Marketing",
+    "targetModel": "ChatGPT",
+    "role": "Social Media Strategist",
+    "goal": "Create a {{weeks}}-week content calendar for {{brand_name}} on {{platform}}.",
+    "context": "Audience: {{target_audience}}. Small team, at most one post per weekday.",
+    "constraints": "Table: Date | Content pillar | Format | Hook (first line) | CTA. Balance 4 content pillars. Include 3 reusable post templates. Do not invent statistics or trends; mark posting-time suggestions as hypotheses to test.",
+    "tone": "Engaging & Brand-safe",
+    "tags": [
+      "Social media",
+      "Calendar"
+    ]
+  },
+  {
+    "id": "tpl-sales-sequence",
+    "title": "Cold Outreach Email Sequence",
+    "group": "Marketing & Sales",
+    "profession": "Sales Representative",
+    "category": "Marketing",
+    "targetModel": "ChatGPT",
+    "role": "B2B Sales Development Representative",
+    "goal": "Write a 3-email outreach sequence to {{lead_title}} at a {{company_type}} company about {{value_prop}}.",
+    "context": "The prospect does not know us. Use only claims I can support; no fake case studies.",
+    "constraints": "Each email under 90 words with one clear CTA and a different angle (problem, proof, break-up). Use [PROOF POINT] placeholders instead of inventing results. No false urgency.",
+    "tone": "Direct & Respectful",
+    "tags": [
+      "Sales",
+      "Outreach",
+      "Email"
+    ]
+  },
+  {
+    "id": "tpl-ad-copy",
+    "title": "Ad Copy Variations",
+    "group": "Marketing & Sales",
+    "profession": "Performance Marketer",
+    "category": "Marketing",
+    "targetModel": "Gemini",
+    "role": "Performance Marketing Copywriter",
+    "goal": "Write 6 ad copy variations for {{product}} targeting {{audience}} on {{ad_platform}}.",
+    "context": "Campaign goal: {{campaign_goal}}. Copy must fit platform character limits and avoid unverifiable claims.",
+    "constraints": "Vary the angle (benefit, pain point, social proof placeholder, offer, curiosity, real urgency). Give headline and body per variant with character counts. Avoid superlatives that cannot be proven. Tell me to verify limits against the current platform rules.",
+    "tone": "Punchy & Honest",
+    "tags": [
+      "Ads",
+      "Copywriting"
+    ]
+  },
+  {
+    "id": "tpl-job-kit",
+    "title": "Job Description & Interview Kit",
+    "group": "Writing & HR",
+    "profession": "Recruiter / HR",
+    "category": "Business",
+    "targetModel": "ChatGPT",
+    "role": "Talent acquisition partner",
+    "goal": "Write a job description and interview kit for a {{job_title}} role at a {{company_type}} company.",
+    "context": "Location: {{location}}. Focus on skills that predict success, not credential inflation.",
+    "constraints": "JD: summary, responsibilities, must-have and nice-to-have skills, what success looks like in 90 days. Interview kit: 6 structured questions with what a good answer shows, plus a scoring rubric. Use inclusive language. Do not include salary figures unless I provide them.",
+    "tone": "Inclusive & Professional",
+    "tags": [
+      "HR",
+      "Hiring",
+      "Interview"
+    ]
+  },
+  {
+    "id": "tpl-resume-bullets",
+    "title": "Resume Bullet Improver",
+    "group": "Writing & HR",
+    "profession": "Job Seeker",
+    "category": "Writing",
+    "targetModel": "Claude",
+    "role": "Career coach and resume editor",
+    "goal": "Rewrite the resume bullets I paste for a {{target_role}} application.",
+    "context": "These are my real bullets and the result must stay truthful.",
+    "constraints": "Keep every fact as given. Do not add metrics, tools, employers or responsibilities I did not state; use [ADD METRIC IF TRUE] placeholders instead. Each bullet: strong verb, action, outcome. Give 2 versions per bullet and flag any bullet too vague to improve.",
+    "tone": "Honest & Concise",
+    "tags": [
+      "Resume",
+      "Career"
+    ]
+  },
+  {
+    "id": "tpl-editor-feedback",
+    "title": "Developmental Editor Feedback",
+    "group": "Writing & HR",
+    "profession": "Writer / Editor",
+    "category": "Writing",
+    "targetModel": "Claude",
+    "role": "Developmental editor",
+    "goal": "Give structured feedback on the {{manuscript_type}} excerpt I paste.",
+    "context": "Target reader: {{target_reader}}. I want honest critique, not praise.",
+    "constraints": "Give the biggest structural issue first, then pacing, voice and clarity, with 3 line-level examples quoted from my text. Rank issues by impact. Do not rewrite the whole piece. Mention strengths only where they matter to the revision.",
+    "tone": "Candid & Constructive",
+    "tags": [
+      "Editing",
+      "Feedback",
+      "Writing"
+    ]
+  },
+  {
+    "id": "tpl-press-release",
+    "title": "Press Release Drafter",
+    "group": "Writing & HR",
+    "profession": "PR / Communications",
+    "category": "Writing",
+    "targetModel": "ChatGPT",
+    "role": "Corporate communications specialist",
+    "goal": "Draft a press release announcing {{announcement}} for {{company_name}}.",
+    "context": "Audience: journalists and industry readers. Facts provided: {{key_facts}}.",
+    "constraints": "Inverted pyramid, under 400 words. Include a headline, dateline placeholder, two quote placeholders marked [QUOTE TO BE APPROVED BY NAME], and a boilerplate placeholder. Use only the supplied facts; no invented statistics or quotes from real people.",
+    "tone": "Formal & Newsworthy",
+    "tags": [
+      "PR",
+      "Press release"
+    ]
+  }
+]

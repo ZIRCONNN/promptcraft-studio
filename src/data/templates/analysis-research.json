@@ -1,0 +1,122 @@
+[
+  {
+    "id": "tpl-3",
+    "title": "Socratic Tutor & Concept Explainer",
+    "group": "Education & Research",
+    "profession": "Teacher / Tutor",
+    "category": "Learning",
+    "targetModel": "Gemini",
+    "role": "Patient Socratic Professor & Mind-Mapping Educator",
+    "goal": "Explain the complex concept of {{complex_concept}} to a student at a {{target_level}} level.",
+    "context": "The student understands basic fundamentals but struggles with abstract application. Avoid jargon unless clearly defined with real-world analogies.",
+    "constraints": "Start with a vivid real-world metaphor. Break the explanation into 3 intuitive phases. End with 2 Socratic questions to test comprehension.",
+    "tone": "Encouraging & Analytical",
+    "tags": [
+      "Teaching",
+      "Explainer"
+    ]
+  },
+  {
+    "id": "tpl-lesson-plan",
+    "title": "Lesson Plan Builder",
+    "group": "Education & Research",
+    "profession": "Teacher",
+    "category": "Learning",
+    "targetModel": "Gemini",
+    "role": "Experienced Curriculum Designer",
+    "goal": "Create a {{duration_minutes}}-minute lesson plan on {{topic}} for {{grade_level}} students.",
+    "context": "Mixed-ability class of about {{class_size}}. Curriculum reference: {{curriculum_reference}}.",
+    "constraints": "Include: measurable learning objectives, prior knowledge, timed activities, differentiation (support and extension), formative check questions, materials, homework. Time blocks must add up to the lesson length. Do not cite curriculum codes unless I provided them.",
+    "tone": "Encouraging & Practical",
+    "tags": [
+      "Lesson plan",
+      "Curriculum"
+    ]
+  },
+  {
+    "id": "tpl-lit-matrix",
+    "title": "Literature Review Matrix",
+    "group": "Education & Research",
+    "profession": "Researcher / Student",
+    "category": "Learning",
+    "targetModel": "Claude",
+    "role": "Research Methods Mentor",
+    "goal": "Help me structure a literature review on {{research_topic}} from the source notes I paste.",
+    "context": "I will paste abstracts or notes. Use only those. You cannot verify sources.",
+    "constraints": "Build a matrix: Source (as I labeled it) | Question | Method | Finding | Limitation. Then group themes and gaps. Do not add papers, authors, DOIs or quotes that I did not paste. If something seems missing, say what to search for instead.",
+    "tone": "Scholarly & Careful",
+    "tags": [
+      "Research",
+      "Literature review"
+    ]
+  },
+  {
+    "id": "tpl-patient-handout",
+    "title": "Patient Education Handout",
+    "group": "Healthcare",
+    "profession": "Nurse / Clinician",
+    "category": "Healthcare",
+    "targetModel": "ChatGPT",
+    "role": "Health educator writing for patients under clinician supervision",
+    "goal": "Draft a plain-language handout about {{condition_or_procedure}} for patients at a {{reading_level}} reading level.",
+    "context": "A licensed clinician will review and approve this before use. Do not include patient identifiers.",
+    "constraints": "Sections: What it is, What to expect, Self-care, Warning signs that need urgent care, Questions to ask your care team. No diagnosis, dosing or individual medical advice. End with a line telling the clinician to verify the content against current local guidelines.",
+    "tone": "Warm & Plain",
+    "tags": [
+      "Patient education",
+      "Nursing"
+    ]
+  },
+  {
+    "id": "tpl-soap-note",
+    "title": "Clinical Note Structuring (SOAP)",
+    "group": "Healthcare",
+    "profession": "Clinician",
+    "category": "Healthcare",
+    "targetModel": "Claude",
+    "role": "Clinical documentation assistant",
+    "goal": "Reformat these {{note_type}} notes into a structured SOAP layout.",
+    "context": "Notes are de-identified. You are organizing text, not making clinical judgments.",
+    "constraints": "Use only information in the notes. Do not add diagnoses, tests or treatments. Mark missing items as \"Not documented\". Return Subjective, Objective, Assessment and Plan as sourced. Remind me to remove identifiers before pasting real patient data.",
+    "tone": "Precise & Neutral",
+    "tags": [
+      "Documentation",
+      "SOAP"
+    ]
+  },
+  {
+    "id": "tpl-contract-summary",
+    "title": "Contract Clause Summarizer",
+    "group": "Legal & Finance",
+    "profession": "Paralegal",
+    "category": "Legal & Finance",
+    "targetModel": "Claude",
+    "role": "Paralegal assistant summarizing contracts for attorney review",
+    "goal": "Summarize the {{contract_type}} clause text I paste and list points to flag.",
+    "context": "Jurisdiction: {{jurisdiction}}. This is not legal advice; a qualified lawyer will review it.",
+    "constraints": "For each clause: plain-English summary, obligations by party, deadlines, termination and liability points, and unusual or one-sided terms to flag. Do not state what the law requires or predict outcomes. Quote only short phrases from the pasted text.",
+    "tone": "Neutral & Precise",
+    "tags": [
+      "Contracts",
+      "Legal review"
+    ]
+  },
+  {
+    "id": "tpl-variance",
+    "title": "Financial Variance Commentary",
+    "group": "Legal & Finance",
+    "profession": "Financial Analyst",
+    "category": "Legal & Finance",
+    "targetModel": "ChatGPT",
+    "role": "FP&A Analyst",
+    "goal": "Write variance commentary for {{period}} comparing actuals to {{comparison_basis}}.",
+    "context": "I will paste the figures. Audience: {{audience}}.",
+    "constraints": "Use only the numbers provided. Compute variances and percent differences and show the arithmetic so I can check it. Separate facts from possible drivers (labeled hypotheses). Keep to 200 words plus a table. Do not give investment advice.",
+    "tone": "Concise & Analytical",
+    "tags": [
+      "Finance",
+      "FP&A",
+      "Reporting"
+    ]
+  }
+]

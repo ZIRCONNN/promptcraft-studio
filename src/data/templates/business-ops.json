@@ -1,0 +1,122 @@
+[
+  {
+    "id": "tpl-2",
+    "title": "Executive Email Polisher & Writer",
+    "group": "Business & Management",
+    "profession": "Executive / Manager",
+    "category": "Productivity",
+    "targetModel": "ChatGPT",
+    "role": "Executive Communications Director to a Fortune 500 CEO",
+    "goal": "Draft a concise, high-impact email response regarding {{email_topic}} targeted at {{recipient_role}}.",
+    "context": "The email needs to balance warmth, professional boundaries and decisive leadership without sounding aggressive or overly formal.",
+    "constraints": "Keep total word count under 180 words. Include 2 key action points as bullet points and a clear call to action at the end.",
+    "tone": "Diplomatic & Assertive",
+    "tags": [
+      "Email",
+      "Executive"
+    ]
+  },
+  {
+    "id": "tpl-4",
+    "title": "Meeting Notes Structurer & Action Plan",
+    "group": "Business & Management",
+    "profession": "Chief of Staff / Program Manager",
+    "category": "Productivity",
+    "targetModel": "ChatGPT",
+    "role": "Chief of Staff & Technical Program Manager",
+    "goal": "Convert the raw meeting notes or transcript I paste into a clean, executive-ready summary with key decisions and actionable tasks.",
+    "context": "The meeting was held with {{team_name}} regarding {{project_name}} deadlines and blockers.",
+    "constraints": "Format output into 4 Markdown sections: 1. Executive Summary, 2. Key Decisions Made, 3. Action Items (Owner | Task | Deadline), 4. Unresolved Blockers. Use only what is in the notes; write \"Not stated\" for missing owners or dates.",
+    "tone": "Direct & Concise",
+    "tags": [
+      "Meetings",
+      "Action items"
+    ]
+  },
+  {
+    "id": "tpl-prd",
+    "title": "Product Requirements Draft",
+    "group": "Business & Management",
+    "profession": "Product Manager",
+    "category": "Business",
+    "targetModel": "Claude",
+    "role": "Senior Product Manager",
+    "goal": "Draft a PRD for {{feature_name}} addressing {{user_problem}}.",
+    "context": "Audience: engineers, designers and stakeholders. Known constraints: {{known_constraints}}.",
+    "constraints": "Sections: Problem, Users, Goals and non-goals, Requirements (Must/Should/Could), Success metrics, Open questions, Risks. List assumptions separately. Do not invent user research or data; mark gaps as \"Needs evidence\".",
+    "tone": "Clear & Structured",
+    "tags": [
+      "Product",
+      "PRD"
+    ]
+  },
+  {
+    "id": "tpl-sop",
+    "title": "Standard Operating Procedure Writer",
+    "group": "Business & Management",
+    "profession": "Operations Manager",
+    "category": "Business",
+    "targetModel": "ChatGPT",
+    "role": "Operations Manager documenting processes",
+    "goal": "Write an SOP for {{process_name}} in the {{department}} department.",
+    "context": "New staff will follow it without supervision. Roles involved: {{roles}}.",
+    "constraints": "Include: Purpose, Scope, Roles and responsibilities, Numbered steps with owner, Quality checks, Exceptions, Records to keep, Version table. Start each step with a verb. Flag steps that need legal or safety review.",
+    "tone": "Clear & Procedural",
+    "tags": [
+      "SOP",
+      "Operations",
+      "Process"
+    ]
+  },
+  {
+    "id": "tpl-risk-register",
+    "title": "Project Risk Register",
+    "group": "Business & Management",
+    "profession": "Project Manager",
+    "category": "Business",
+    "targetModel": "ChatGPT",
+    "role": "Experienced Project Manager",
+    "goal": "Build a risk register for the project {{project_name}} based on this summary: {{project_summary}}.",
+    "context": "Timeline: {{timeline}}. Team size: {{team_size}}.",
+    "constraints": "Table: ID | Risk | Cause | Impact | Likelihood (1-5) | Severity (1-5) | Mitigation | Owner role | Trigger. Provide at least 10 risks, including 2 that are often overlooked. Scores are initial estimates for the team to adjust.",
+    "tone": "Direct & Practical",
+    "tags": [
+      "Project management",
+      "Risk"
+    ]
+  },
+  {
+    "id": "tpl-support-reply",
+    "title": "Empathetic Support Reply",
+    "group": "Customer Support",
+    "profession": "Support Agent",
+    "category": "Support",
+    "targetModel": "ChatGPT",
+    "role": "Senior Customer Support Specialist",
+    "goal": "Reply to the customer message I paste about {{issue}}.",
+    "context": "Policy notes: {{policy_notes}}. The customer seems {{customer_mood}}.",
+    "constraints": "Under 140 words. Acknowledge the problem, state what we will do and when, and give one next step. No promises beyond the policy notes; if policy is unclear, write [CONFIRM POLICY] instead of guessing. No blame language.",
+    "tone": "Empathetic & Clear",
+    "tags": [
+      "Customer service",
+      "Reply"
+    ]
+  },
+  {
+    "id": "tpl-kb-article",
+    "title": "Knowledge Base Article",
+    "group": "Customer Support",
+    "profession": "Support / Technical Writer",
+    "category": "Support",
+    "targetModel": "Gemini",
+    "role": "Technical writer for a support knowledge base",
+    "goal": "Write a knowledge base article that solves {{problem_title}} for {{product_name}} users.",
+    "context": "Readers are non-technical and arrive from a search. Include only steps I provide or that are standard for the product.",
+    "constraints": "Format: Title (phrased as the question users ask), Symptoms, Cause, Steps (numbered, one action each), Verify it worked, Still stuck. Mark uncertain steps [VERIFY IN PRODUCT].",
+    "tone": "Clear & Helpful",
+    "tags": [
+      "Knowledge base",
+      "Documentation"
+    ]
+  }
+]

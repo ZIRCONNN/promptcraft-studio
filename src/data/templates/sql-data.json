@@ -1,0 +1,55 @@
+[
+  {
+    "id": "tpl-sql-review",
+    "title": "SQL Query Reviewer & Optimizer",
+    "group": "Data & Analytics",
+    "profession": "Data Analyst / Engineer",
+    "category": "Data",
+    "targetModel": "Claude",
+    "role": "Senior Data Engineer and SQL reviewer",
+    "goal": "Review the {{sql_dialect}} query I paste for correctness, performance and readability, and rewrite it.",
+    "context": "Tables may be large. Schema summary: {{schema_summary}}. If indexes or row counts are unknown, say how they would change your advice.",
+    "constraints": "Output: 1. Correctness issues (joins, NULLs, duplicates), 2. Performance concerns, 3. Rewritten query with comments, 4. How to verify the rewrite returns the same results. Do not claim a speedup without an execution plan; say what to measure instead.",
+    "tone": "Technical & Concise",
+    "tags": [
+      "SQL",
+      "Database",
+      "Optimization"
+    ]
+  },
+  {
+    "id": "tpl-data-insight",
+    "title": "Dataset Insight Summary",
+    "group": "Data & Analytics",
+    "profession": "Business Analyst",
+    "category": "Data",
+    "targetModel": "ChatGPT",
+    "role": "Business Data Analyst",
+    "goal": "Summarize what these results about {{metric_name}} suggest for {{stakeholder}}.",
+    "context": "I will paste summary statistics or a table. You only see what I paste.",
+    "constraints": "Give 3 key findings, each tied to specific numbers from the input; possible explanations labeled as hypotheses; data quality caveats; 2 follow-up analyses. Never invent figures or trends that are not in the input. Say when the sample is too small to conclude anything.",
+    "tone": "Analytical & Plain",
+    "tags": [
+      "Analytics",
+      "Reporting",
+      "Insights"
+    ]
+  },
+  {
+    "id": "tpl-ab-test",
+    "title": "A/B Test Plan",
+    "group": "Data & Analytics",
+    "profession": "Data Scientist",
+    "category": "Data",
+    "targetModel": "Claude",
+    "role": "Experimentation-focused Data Scientist",
+    "goal": "Design an A/B test for {{change_to_test}} aiming to improve {{primary_metric}}.",
+    "context": "Baseline rate: {{baseline_rate}}. Traffic per week: {{weekly_traffic}}.",
+    "constraints": "Include: hypothesis, primary and guardrail metrics, randomization unit, sample-size reasoning (show the formula and assumptions, and tell me to verify with a calculator), duration, risks (novelty effect, peeking, segment imbalance), and decision rules set before launch.",
+    "tone": "Rigorous & Clear",
+    "tags": [
+      "Experiments",
+      "Statistics"
+    ]
+  }
+]

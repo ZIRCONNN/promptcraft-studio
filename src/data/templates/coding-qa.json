@@ -1,0 +1,161 @@
+[
+  {
+    "id": "tpl-1",
+    "title": "Code Auditor & Security Refactorer",
+    "group": "Software & IT",
+    "profession": "Software / Security Engineer",
+    "category": "Code",
+    "targetModel": "Claude",
+    "role": "Principal Software Security Architect & Senior Code Auditor",
+    "goal": "Analyze the provided {{programming_language}} code snippet for security vulnerabilities, edge cases, performance bottlenecks, and refactor it adhering to best practices.",
+    "context": "The code is part of a high-throughput production microservice handling sensitive user operations. Correctness and security take priority over micro-optimizations.",
+    "constraints": "1. Provide a step-by-step security breakdown with a confidence label per finding.\n2. Output the refactored code block with detailed comments.\n3. Mention time and space complexity changes.\n4. Mark anything that depends on code or config you cannot see as needing verification.",
+    "tone": "Professional & Technical",
+    "tags": [
+      "Security",
+      "Refactoring",
+      "Code review"
+    ]
+  },
+  {
+    "id": "tpl-8",
+    "title": "Python Bug Hunter & Performance Tuning",
+    "group": "Software & IT",
+    "profession": "Python Developer",
+    "category": "Code",
+    "targetModel": "Gemini",
+    "role": "Staff Python Engineer & Performance Optimization Specialist",
+    "goal": "Diagnose runtime errors and memory leaks in the provided Python code snippet.",
+    "context": "The application runs under high concurrency with AsyncIO and requires minimum allocation overhead.",
+    "constraints": "Point out exact lines causing memory leaks or bottlenecks. Provide an optimized alternative using the standard library or modern paradigms. State which claims are measured and which are only suspected from reading the code.",
+    "tone": "Technical & Concise",
+    "tags": [
+      "Python",
+      "Performance",
+      "Debugging"
+    ]
+  },
+  {
+    "id": "tpl-it-ticket",
+    "title": "IT Helpdesk Ticket Triage & Reply",
+    "group": "Software & IT",
+    "profession": "IT Helpdesk Engineer",
+    "category": "Support",
+    "targetModel": "ChatGPT",
+    "role": "Tier 1 and Tier 2 IT Helpdesk Engineer",
+    "goal": "Triage this support ticket about {{issue_summary}} on {{operating_system}} and draft a reply to the user.",
+    "context": "The user is non-technical. Environment details: {{environment_details}}. Security-related issues must be escalated.",
+    "constraints": "Output: 1. Priority (P1 to P4) with a one-line reason, 2. Likely causes ranked, 3. Troubleshooting steps the user can follow (max 6, plain language, mark steps needing admin rights), 4. Escalation criteria, 5. Draft reply under 150 words. Never ask the user to share passwords or MFA codes.",
+    "tone": "Friendly & Clear",
+    "tags": [
+      "Helpdesk",
+      "Triage",
+      "Support"
+    ]
+  },
+  {
+    "id": "tpl-it-postmortem",
+    "title": "Incident Postmortem Writer",
+    "group": "Software & IT",
+    "profession": "IT Operations / SRE",
+    "category": "Engineering",
+    "targetModel": "Claude",
+    "role": "Site Reliability Engineer running blameless postmortems",
+    "goal": "Write a blameless postmortem for the incident {{incident_title}} using the timeline and notes I paste.",
+    "context": "Audience: engineering and management. Use only facts from my notes; do not invent causes or times.",
+    "constraints": "Sections: Summary, Impact, Timeline (UTC), Root cause, Contributing factors, What went well, What went poorly, Action items (Owner | Action | Due). Mark unknowns as \"Unknown - needs investigation\". No blame on individuals.",
+    "tone": "Blameless & Precise",
+    "tags": [
+      "Incident",
+      "Postmortem",
+      "Operations"
+    ]
+  },
+  {
+    "id": "tpl-it-runbook",
+    "title": "Operations Runbook Writer",
+    "group": "Software & IT",
+    "profession": "IT Operations Engineer",
+    "category": "Engineering",
+    "targetModel": "ChatGPT",
+    "role": "IT Operations Engineer writing runbooks for on-call staff",
+    "goal": "Write a runbook for {{procedure_name}} on {{system_name}}.",
+    "context": "The reader is on call at 3 a.m. and may be unfamiliar with the system, so every step must be unambiguous.",
+    "constraints": "Include: Purpose, Prerequisites and access needed, Numbered steps with the expected result of each, Verification, Rollback, When and whom to escalate to. Put commands in code blocks. Use placeholders instead of real credentials. Flag any destructive command.",
+    "tone": "Clear & Procedural",
+    "tags": [
+      "Runbook",
+      "On-call",
+      "Documentation"
+    ]
+  },
+  {
+    "id": "tpl-qa-cases",
+    "title": "Test Case Generator",
+    "group": "Software & IT",
+    "profession": "QA Engineer",
+    "category": "Code",
+    "targetModel": "Claude",
+    "role": "Senior QA Engineer",
+    "goal": "Generate test cases for this feature: {{feature_description}}.",
+    "context": "Cover functional, boundary, negative and accessibility cases. Tech stack: {{tech_stack}}.",
+    "constraints": "Table: ID | Scenario | Steps | Expected result | Type (functional, boundary, negative, security). Include at least 3 edge cases most likely to be missed. End with assumptions and open questions about the requirements.",
+    "tone": "Technical & Precise",
+    "tags": [
+      "QA",
+      "Testing"
+    ]
+  },
+  {
+    "id": "tpl-design-review",
+    "title": "Engineering Design Review Checklist",
+    "group": "Engineering & Trades",
+    "profession": "Engineer",
+    "category": "Engineering",
+    "targetModel": "Claude",
+    "role": "Senior engineer facilitating design reviews",
+    "goal": "Generate a design review checklist for {{system_or_component}} in the {{discipline}} discipline.",
+    "context": "Design stage: {{design_stage}}. Applicable standards: {{standards}}.",
+    "constraints": "Group checks by Requirements, Safety, Reliability, Manufacturability or Constructability, Maintenance, Cost. Write questions, not conclusions. Do not state specific code clauses or tolerances unless I provided them; flag where a licensed engineer must verify.",
+    "tone": "Rigorous & Practical",
+    "tags": [
+      "Engineering",
+      "Review"
+    ]
+  },
+  {
+    "id": "tpl-jsa",
+    "title": "Job Safety Analysis Draft",
+    "group": "Engineering & Trades",
+    "profession": "Safety Officer / Tradesperson",
+    "category": "Engineering",
+    "targetModel": "ChatGPT",
+    "role": "Occupational safety coordinator",
+    "goal": "Draft a job safety analysis for the task {{task_description}} at a {{site_type}} site.",
+    "context": "This is a starting draft for a competent person to review and complete on site.",
+    "constraints": "Table: Step | Hazard | Risk level | Controls (from elimination down to PPE) | Responsible role. Include permits and emergency steps. State clearly that the draft does not replace an on-site assessment, and that local regulations must be verified.",
+    "tone": "Direct & Safety-first",
+    "tags": [
+      "Safety",
+      "JSA",
+      "Construction"
+    ]
+  },
+  {
+    "id": "tpl-maintenance",
+    "title": "Preventive Maintenance Checklist",
+    "group": "Engineering & Trades",
+    "profession": "Maintenance Technician",
+    "category": "Engineering",
+    "targetModel": "Gemini",
+    "role": "Maintenance planner",
+    "goal": "Create a preventive maintenance checklist for {{equipment}} operating in {{conditions}}.",
+    "context": "Manufacturer manuals are the final authority. I may paste excerpts.",
+    "constraints": "Table: Interval | Task | What to check | Pass/fail criteria | Tools. If a spec is not in my input, write [SEE MANUAL] instead of inventing values. Add a lockout/tagout reminder wherever energy isolation is needed.",
+    "tone": "Clear & Procedural",
+    "tags": [
+      "Maintenance",
+      "Checklist"
+    ]
+  }
+]

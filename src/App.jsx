@@ -1,1330 +1,582 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Sparkles,
-  Plus,
-  Trash2,
-  Copy,
-  Check,
-  Bookmark,
-  Star,
+  Menu,
   Moon,
   Sun,
-  Bot,
-  Play,
-  Download,
-  RefreshCw,
-  Tag,
-  ArrowRight,
-  ShieldCheck,
-  Zap,
-  ChevronLeft,
-  ChevronRight,
-  FileText,
-  LayoutGrid,
-  Settings as SettingsIcon,
-  Wand2,
-  Save,
-  CheckCircle2,
-  AlertCircle,
-  Info,
-  SlidersHorizontal,
+  Settings,
+  Sparkles,
+  Command,
+  BookOpen,
+  Code,
   Terminal,
-  X
 } from 'lucide-react';
-import { readTheme, loadSavedPrompts, parseEnhancement, detectVariables, assemblePrompt, buildEnhanceQuery } from './lib/promptUtils';
+import Sidebar from './components/Sidebar';
+import PromptEditor from './components/PromptEditor';
+import OutputPane from './components/OutputPane';
+import SettingsDrawer from './components/SettingsDrawer';
+import CommandPalette from './components/CommandPalette';
+import ExportCodeModal from './components/ExportCodeModal';
+import CritiqueModal from './components/CritiqueModal';
+import { usePromptStream } from './hooks/usePromptStream';
+import { usePromptHistory } from './hooks/usePromptHistory';
+import {
+  readTheme,
+  loadSavedPrompts,
+  savePromptsToStorage,
+  sanitizePrompt,
+  assemblePrompt,
+  buildEnhanceQuery,
+  parseEnhancement,
+  packPromptStateToUrl,
+  unpackPromptStateFromUrl,
+  mapTemplateModel,
+} from './lib/promptUtils';
 import { callGemini, userMessage, getAccessCode, setAccessCode } from './lib/geminiClient';
-import { DEFAULT_TEMPLATES, TEMPLATE_GROUPS, CATEGORIES } from './lib/templates';
+import { loadAllTemplates } from './lib/templateLoader';
 
-// Initial Saved Prompts
-const INITIAL_SAVED_PROMPTS = [
-  {
-    id: 'saved-1',
-    title: 'Senior Python Code Reviewer',
-    category: 'Code',
-    targetModel: 'Claude',
-    role: 'Senior Python Engineer',
-    goal: 'Review python code for idiomatic style, security bugs, and async efficiency.',
-    context: 'Production API backend with FastAPI.',
-    constraints: 'Use standard markdown code blocks with line comments.',
-    tone: 'Technical & Precise',
-    tags: ['Code', 'Python'],
-    isFavorite: true,
-    qualityScore: 92,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'saved-2',
-    title: 'Cold Outreach Email Optimizer',
-    category: 'Marketing',
-    targetModel: 'ChatGPT',
-    role: 'B2B Sales Specialist',
-    goal: 'Draft a high-converting 3-sentence cold email to {{lead_title}} about {{value_prop}}.',
-    context: 'Prospect has high open rates but low response rate.',
-    constraints: 'Strictly under 75 words. No fluff or buzzwords.',
-    tone: 'Direct & Professional',
-    tags: ['Marketing', 'Sales'],
-    isFavorite: false,
-    qualityScore: 88,
-    createdAt: new Date(Date.now() - 86400000).toISOString()
-  }
-];
+const DEFAULT_PROMPT_STATE = {
+  id: 'current-draft',
+  title: 'Production API Code Auditor',
+  category: 'Code',
+  targetModel: 'gemini-3.8-flash',
+  systemPrompt: `<instructions>
+You are a Principal Software Architect and Security Auditor.
+Your goal is to inspect code for memory safety, concurrency bugs, algorithmic complexity, and idiomatic maintainability.
+- Do not assume unstated parameters.
+- Provide crisp, actionable recommendations with line-by-line diffs.
+- Output in clear Markdown structure.
+</instructions>`,
+  userPrompt: `<context>
+Analyze the following {{endpoint_name}} handler in {{programming_language}}:
+\`\`\`
+{{code_snippet}}
+\`\`\`
+</context>
 
-// ==========================================
-// MAIN APP COMPONENT
-// ==========================================
+<task>
+Identify potential security holes, concurrency bottlenecks, and propose an optimized implementation.
+</task>`,
+  role: 'Principal Software Architect and Security Auditor',
+  goal: 'Inspect code for concurrency bugs, edge-case crashes, and security vulnerabilities.',
+  context: 'Production high-throughput backend service.',
+  constraints: 'Do not assume unstated parameters. Provide crisp code diffs. Use standard markdown.',
+  tone: 'Technical, rigorous, and concise',
+  fewShotExamples: [],
+  chainSteps: [],
+  jsonSchema: null,
+  attachments: [],
+};
+
 export default function App() {
   // Theme State
   const [theme, setTheme] = useState(readTheme);
-  const [activeTab, setActiveTab] = useState('builder'); // 'builder' | 'library' | 'gallery' | 'sandbox' | 'settings'
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  
-  // Core Builder State
-  const [builderState, setBuilderState] = useState({
-    title: 'Untitled Masterpiece',
-    role: 'Expert System Architect',
-    goal: 'Analyze {{topic}} and construct a comprehensive blueprint for {{target_audience}}.',
-    context: 'Targeting production deployment with minimal complexity and maximum scalability.',
-    constraints: '1. Use bullet points.\n2. Keep output concise.\n3. Include a short summary table at the end.',
-    tone: 'Professional & Direct',
-    targetModel: 'ChatGPT',
-    category: 'Productivity'
-  });
-
-  const updateField = (field, value) => setBuilderState((prev) => ({ ...prev, [field]: value }));
-
-  // Dynamic Variable Values for Sandbox & Live Testing
-  const [varValues, setVarValues] = useState({});
-
-  // Saved Prompts State (LocalStorage)
-  const [savedPrompts, setSavedPrompts] = useState(() => loadSavedPrompts(INITIAL_SAVED_PROMPTS));
-
-  // AI Enhancer & Sandbox States
-  const [isEnhancing, setIsEnhancing] = useState(false);
-  const [enhancedDiff, setEnhancedDiff] = useState(null);
-  const [showEnhanceModal, setShowEnhanceModal] = useState(false);
-  const [sandboxPrompt, setSandboxPrompt] = useState(null); // null = follow the Builder
-  const [sandboxResponse, setSandboxResponse] = useState('');
-  const [isSandboxRunning, setIsSandboxRunning] = useState(false);
-  const [sandboxTokens, setSandboxTokens] = useState(null);
-
-  // Toast Notification
-  const [toast, setToast] = useState(null);
-  const [accessCode, setAccessCodeState] = useState(getAccessCode);
-
-  // Refs: toast timer, and one abort controller per AI feature
-  const toastTimer = useRef(null);
-  const enhanceAbort = useRef(null);
-  const sandboxAbort = useRef(null);
-
-  // Cleanup on unmount: stop the toast timer and cancel in-flight requests
-  useEffect(() => () => {
-    clearTimeout(toastTimer.current);
-    enhanceAbort.current?.abort();
-    sandboxAbort.current?.abort();
-  }, []);
-
-  // Sync Theme to HTML class
   useEffect(() => {
-    try { localStorage.setItem('promptcraft_theme', theme); } catch { /* storage unavailable; theme still applies for this session */ }
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('promptcraft_theme', theme);
+    } catch {
+      // storage blocked
     }
   }, [theme]);
 
-  // Sync Saved Prompts to LocalStorage
-  useEffect(() => {
+  // Mode: 'pro' (IDE tabs) | 'guided' (Field-by-field)
+  const [mode, setMode] = useState('pro');
+
+  // Mobile viewport tab: 'templates' | 'editor' | 'output'
+  const [mobileTab, setMobileTab] = useState('editor');
+
+  // UI Drawer & Modal States
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [isAbMode, setIsAbMode] = useState(false);
+  const [critiqueModalOpen, setCritiqueModalOpen] = useState(false);
+  const [critiqueLoading, setCritiqueLoading] = useState(false);
+  const [critiqueData, setCritiqueData] = useState(null);
+
+  // Model & BYOK Parameters
+  const [modelParams, setModelParams] = useState({
+    model: 'gemini-3.8-flash',
+    temperature: 0.7,
+    topP: 0.95,
+    maxTokens: 2048,
+  });
+
+  const [byokKeys, setByokKeys] = useState(() => {
     try {
-      localStorage.setItem('promptcraft_saved', JSON.stringify(savedPrompts));
-    } catch (e) {
-      console.error('Failed to save prompts to localStorage', e);
-    }
-  }, [savedPrompts]);
-
-  // Toast helper (a new toast cancels the previous toast's timer)
-  const showToast = (message, type = 'info') => {
-    clearTimeout(toastTimer.current);
-    setToast({ message, type });
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
-  };
-
-  // Detect {{variables}} dynamically from all inputs
-  const detectedVariables = useMemo(
-    () => detectVariables(builderState.role, builderState.goal, builderState.context, builderState.constraints, builderState.tone),
-    [builderState.role, builderState.goal, builderState.context, builderState.constraints, builderState.tone]
-  );
-
-  // Assembled Prompt String Generation
-  const assembledPrompt = useMemo(
-    () => assemblePrompt(builderState, varValues),
-    [builderState, varValues]
-  );
-
-  const wordCount = useMemo(
-    () => (assembledPrompt.match(/\S+/g) ?? []).length,
-    [assembledPrompt]
-  );
-  const [galleryQuery, setGalleryQuery] = useState('');
-  const [galleryGroup, setGalleryGroup] = useState('All');
-
-  const filteredTemplates = useMemo(() => {
-    const q = galleryQuery.trim().toLowerCase();
-    return DEFAULT_TEMPLATES.filter((t) =>
-      (galleryGroup === 'All' || t.group === galleryGroup) &&
-      (!q || `${t.title} ${t.profession} ${(t.tags ?? []).join(' ')}`.toLowerCase().includes(q))
-    );
-  }, [galleryQuery, galleryGroup]);
-
-  // Compute Health & Quality Score (0 - 100%)
-  const qualityMetrics = useMemo(() => {
-    let score = 0;
-    const feedback = [];
-    const breakdown = {
-      clarity: 0,
-      specificity: 0,
-      contextDepth: 0,
-      outputConstraints: 0
-    };
-
-    // Role check
-    if (builderState.role.trim().length > 5) {
-      score += 20;
-      breakdown.clarity += 20;
-    } else {
-      feedback.push('Add a clear Role or Persona to set AI expertise.');
-    }
-
-    // Goal check
-    const goalLen = builderState.goal.trim().length;
-    if (goalLen > 25) {
-      score += 25;
-      breakdown.specificity += 25;
-    } else if (goalLen > 10) {
-      score += 15;
-      breakdown.specificity += 15;
-      feedback.push('Expand your Goal with specific deliverables.');
-    } else {
-      feedback.push('Define a precise Goal or Action statement.');
-    }
-
-    // Context check
-    const contextLen = builderState.context.trim().length;
-    if (contextLen > 30) {
-      score += 25;
-      breakdown.contextDepth += 25;
-    } else if (contextLen > 10) {
-      score += 15;
-      breakdown.contextDepth += 15;
-      feedback.push('Add richer Background Context for better nuance.');
-    } else {
-      feedback.push('Provide Context regarding the audience or scenario.');
-    }
-
-    // Constraints check
-    if (builderState.constraints.trim().length > 15) {
-      score += 20;
-      breakdown.outputConstraints += 20;
-    } else {
-      feedback.push('Add explicit formatting constraints (e.g. word count, format).');
-    }
-
-    // Dynamic Variables bonus
-    if (detectedVariables.length > 0) {
-      score += 10;
-    }
-
-    const finalScore = Math.min(100, score);
-    return {
-      score: finalScore,
-      breakdown,
-      feedback: feedback.length > 0 ? feedback : ['✨ Exceptional prompt! High clarity, rich context, and sharp constraints.']
-    };
-  }, [builderState, detectedVariables]);
-
-  // Single Click Copy
-  const handleCopy = async (text, label = 'Prompt') => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(`${label} copied to clipboard!`, 'success');
+      const stored = localStorage.getItem('promptcraft_byok');
+      return stored ? JSON.parse(stored) : {};
     } catch {
-      showToast('Copy failed: clipboard unavailable or permission denied.', 'error');
+      return {};
+    }
+  });
+
+  const handleByokChange = (nextKeys) => {
+    setByokKeys(nextKeys);
+    try {
+      localStorage.setItem('promptcraft_byok', JSON.stringify(nextKeys));
+    } catch {
+      // storage blocked
     }
   };
 
-  // Magic AI Enhance (calls our own /api/gemini, never Google directly)
-  const handleMagicEnhance = async () => {
-    enhanceAbort.current?.abort();
-    const controller = new AbortController();
-    enhanceAbort.current = controller;
-    setIsEnhancing(true);
+  const [accessCode, setAccessCodeState] = useState(getAccessCode);
+  const handleAccessCodeChange = (code) => {
+    setAccessCodeState(code);
+    setAccessCode(code);
+  };
+
+  // Active Prompt State & Variable Values (initialized with hash if present)
+  const [promptState, setPromptState] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      const unpacked = unpackPromptStateFromUrl(window.location.hash);
+      if (unpacked) return { ...DEFAULT_PROMPT_STATE, ...unpacked };
+    }
+    return DEFAULT_PROMPT_STATE;
+  });
+
+  const [variableValues, setVariableValues] = useState(() => {
+    if (typeof window !== 'undefined' && window.location.hash) {
+      const unpacked = unpackPromptStateFromUrl(window.location.hash);
+      if (unpacked?.values) return unpacked.values;
+    }
+    return {
+      endpoint_name: '/api/v1/checkout',
+      programming_language: 'TypeScript / Node.js',
+      code_snippet: 'async function processOrder(req, res) {\n  const user = await db.getUser(req.body.userId);\n  await payment.charge(user.card, req.body.amount);\n  res.json({ success: true });\n}',
+    };
+  });
+
+  // Prompt History & Snapshots
+  const { history, saveSnapshot, restoreSnapshot, clearHistory } = usePromptHistory(
+    promptState,
+    (restored) => setPromptState(restored)
+  );
+
+  // Saved Prompts Library
+  const [savedPrompts, setSavedPrompts] = useState(() => loadSavedPrompts([]));
+
+  // Streaming Hook for Variant A (Primary)
+  const streamA = usePromptStream();
+
+  // Streaming Hook for Variant B (A/B Arena)
+  const streamB = usePromptStream();
+
+  // All templates cache for Command Palette
+  const [allTemplatesList, setAllTemplatesList] = useState([]);
+  useEffect(() => {
+    loadAllTemplates().then((t) => setAllTemplatesList(t)).catch(() => {});
+  }, []);
+
+  // Handle Variable Updates
+  const handleVariableChange = (varName, val) => {
+    setVariableValues((prev) => ({ ...prev, [varName]: val }));
+  };
+
+  // Run Prompt Execution
+  const handleRunPrompt = useCallback(async () => {
+    setMobileTab('output');
+    const assembledA = assemblePrompt(promptState, variableValues);
+
+    // Save snapshot on run
+    saveSnapshot(`Run: ${promptState.title || 'Draft'}`);
+
+    const runEngine = async ({ signal, onChunk }) => {
+      const res = await callGemini({
+        mode: 'run',
+        userQuery: assembledA,
+        model: modelParams.model,
+        signal,
+        onChunk,
+      });
+      // If non-streaming returned text in one shot, emit chunk
+      if (typeof res === 'string' && !streamA.output) {
+        onChunk(res);
+      }
+    };
+
+    try {
+      await streamA.startStream({
+        runFn: runEngine,
+        promptText: assembledA,
+        model: modelParams.model,
+      });
+
+      // If in A/B Arena mode, also trigger Variant B
+      if (isAbMode) {
+        const assembledB = assemblePrompt(
+          { ...promptState, targetModel: 'gpt-4o' },
+          variableValues
+        );
+        streamB.startStream({
+          runFn: async ({ signal, onChunk }) => {
+            const resB = await callGemini({
+              mode: 'run',
+              userQuery: assembledB,
+              model: 'gpt-4o',
+              signal,
+              onChunk,
+            });
+            if (typeof resB === 'string') onChunk(resB);
+          },
+          promptText: assembledB,
+          model: 'gpt-4o',
+        });
+      }
+    } catch (err) {
+      console.warn('Execution error:', err);
+    }
+  }, [promptState, variableValues, modelParams.model, isAbMode, saveSnapshot, streamA, streamB]);
+
+  // Save Prompt to Library
+  const handleSaveToLibrary = useCallback(() => {
+    const newEntry = sanitizePrompt({
+      ...promptState,
+      id: `saved-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    });
+    const updated = [newEntry, ...savedPrompts.filter((p) => p.id !== newEntry.id)];
+    setSavedPrompts(updated);
+    savePromptsToStorage(updated);
+    saveSnapshot(`Saved to Library: ${newEntry.title}`);
+  }, [promptState, savedPrompts, saveSnapshot]);
+
+  // Delete Prompt from Library
+  const handleDeleteSavedPrompt = (id) => {
+    const updated = savedPrompts.filter((p) => p.id !== id);
+    setSavedPrompts(updated);
+    savePromptsToStorage(updated);
+  };
+
+  // Toggle Favorite
+  const handleToggleFavorite = (id) => {
+    const updated = savedPrompts.map((p) => (p.id === id ? { ...p, isFavorite: !p.isFavorite } : p));
+    setSavedPrompts(updated);
+    savePromptsToStorage(updated);
+  };
+
+  // Load Template
+  const handleSelectTemplate = (tpl) => {
+    // Map template tag (e.g. "ChatGPT", "Claude", "Gemini", "Midjourney") to actual runnable model
+    const mappedModel = mapTemplateModel(tpl.targetModel, modelParams.model, byokKeys);
+    if (mappedModel !== modelParams.model && tpl.targetModel !== 'Midjourney') {
+      setModelParams((prev) => ({ ...prev, model: mappedModel }));
+    }
+
+    const newState = {
+      ...promptState,
+      title: tpl.title,
+      category: tpl.category || 'Productivity',
+      targetModel: tpl.targetModel || modelParams.model,
+      role: tpl.role || '',
+      goal: tpl.goal || '',
+      context: tpl.context || '',
+      constraints: tpl.constraints || '',
+      tone: tpl.tone || '',
+      systemPrompt: tpl.role ? `<instructions>\nAct as ${tpl.role}.\n</instructions>` : promptState.systemPrompt,
+      userPrompt: tpl.goal ? `<task>\n${tpl.goal}\n</task>\n\n<context>\n${tpl.context || ''}\n</context>` : promptState.userPrompt,
+    };
+    setPromptState(newState);
+    setMobileTab('editor');
+    saveSnapshot(`Loaded: ${tpl.title}`);
+  };
+
+  // AI Prompt Diagnostic & Optimizer ("Critique & Upgrade")
+  const handleCritiquePrompt = async () => {
+    setCritiqueModalOpen(true);
+    setCritiqueLoading(true);
+    const query = buildEnhanceQuery(promptState);
+
     try {
       const raw = await callGemini({
         mode: 'enhance',
-        userQuery: buildEnhanceQuery(builderState),
-        signal: controller.signal
+        userQuery: query,
+        model: modelParams.model,
       });
-      setEnhancedDiff(parseEnhancement(raw, builderState));
-      setShowEnhanceModal(true);
-      showToast('Magic AI Enhancement generated!', 'success');
-    } catch (err) {
-      if (err?.name === 'AbortError') return;
-      console.error('Enhance error:', err?.name);
-      const unusable = err instanceof SyntaxError || err?.message?.startsWith('Enhancement response');
-      showToast(
-        `Enhancement failed: ${unusable ? 'The AI returned an unusable response. Try again.' : userMessage(err)}`,
-        'error'
-      );
-    } finally {
-      if (!controller.signal.aborted) setIsEnhancing(false);
-    }
-  };
+      const enhanced = parseEnhancement(raw, promptState);
 
-  // Apply Enhanced AI Diff
-  const applyEnhancedDiff = () => {
-    if (!enhancedDiff) return;
-    setBuilderState(prev => ({
-      ...prev,
-      role: enhancedDiff.role || prev.role,
-      goal: enhancedDiff.goal || prev.goal,
-      context: enhancedDiff.context || prev.context,
-      constraints: enhancedDiff.constraints || prev.constraints,
-      tone: enhancedDiff.tone || prev.tone,
-    }));
-    setShowEnhanceModal(false);
-    showToast('Applied AI Enhancements!', 'success');
-  };
+      const upgradedState = {
+        ...promptState,
+        role: enhanced.role,
+        goal: enhanced.goal,
+        context: enhanced.context,
+        constraints: enhanced.constraints,
+        tone: enhanced.tone,
+        systemPrompt: `<instructions>\nAct as ${enhanced.role}.\nAdopt a ${enhanced.tone} tone.\n</instructions>`,
+        userPrompt: `<task>\n${enhanced.goal}\n</task>\n\n<context>\n${enhanced.context}\n</context>\n\n<constraints>\n${enhanced.constraints}\n</constraints>`,
+      };
 
-  // Save Current Builder Prompt to Library
-  const handleSaveToLibrary = () => {
-    const newEntry = {
-      id: `saved-${crypto.randomUUID()}`,
-      title: builderState.title || 'Untitled Prompt',
-      category: builderState.category || 'Productivity',
-      targetModel: builderState.targetModel,
-      role: builderState.role,
-      goal: builderState.goal,
-      context: builderState.context,
-      constraints: builderState.constraints,
-      tone: builderState.tone,
-      tags: [builderState.category, builderState.targetModel],
-      isFavorite: false,
-      qualityScore: qualityMetrics.score,
-      createdAt: new Date().toISOString()
-    };
+      // Scorecard computation
+      const scores = {
+        clarity: Math.min(10, Math.max(6, Math.round((enhanced.goal.length > 50 ? 9 : 7)))),
+        constraints: Math.min(10, Math.max(5, Math.round((enhanced.constraints.length > 40 ? 9 : 6)))),
+        fewShot: (promptState.fewShotExamples || []).length > 0 ? 9 : 6,
+        outputStructure: enhanced.constraints.includes('JSON') || enhanced.constraints.includes('markdown') ? 9 : 7,
+      };
 
-    setSavedPrompts(prev => [newEntry, ...prev]);
-    showToast('Saved to Prompt Library!', 'success');
-  };
-
-  // Run Prompt in AI Sandbox
-  const handleRunSandbox = async () => {
-    const payload = sandboxPrompt ?? assembledPrompt;
-    if (!payload.trim()) {
-      showToast('Write a prompt first.', 'error');
-      return;
-    }
-    const unresolved = detectVariables(payload);
-    if (unresolved.length > 0) {
-      showToast(`Fill in variables first: ${unresolved.join(', ')}`, 'error');
-      return;
-    }
-
-    sandboxAbort.current?.abort();
-    const controller = new AbortController();
-    sandboxAbort.current = controller;
-    setIsSandboxRunning(true);
-    setSandboxResponse('');
-    const t0 = performance.now();
-    try {
-      const text = await callGemini({ mode: 'run', userQuery: payload, signal: controller.signal });
-      setSandboxResponse(text);
-      setSandboxTokens({
-        time: ((performance.now() - t0) / 1000).toFixed(2),
-        words: (text.match(/\S+/g) ?? []).length
+      setCritiqueData({
+        scores,
+        explanation: enhanced.explanation,
+        upgradedState,
       });
-      showToast('Ran successfully in Gemini Sandbox!', 'success');
     } catch (err) {
-      if (err?.name === 'AbortError') return;
-      console.error('Sandbox execution error:', err?.name);
-      setSandboxResponse(`Error: ${userMessage(err)}`);
-      showToast('Sandbox execution failed.', 'error');
+      setCritiqueData({
+        scores: { clarity: 6, constraints: 5, fewShot: 5, outputStructure: 6 },
+        explanation: `Diagnostic analysis encountered an issue: ${userMessage(err)}. Please try again or inspect your prompt fields.`,
+        upgradedState: null,
+      });
     } finally {
-      if (!controller.signal.aborted) setIsSandboxRunning(false);
+      setCritiqueLoading(false);
     }
   };
 
-  // Export saved prompts as a JSON file (Blob URL, revoked after use)
-  const handleExport = () => {
-    const blob = new Blob([JSON.stringify(savedPrompts, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `promptcraft_backup_${Date.now()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Exported JSON backup!', 'success');
-  };
-
-  // Load Template into Builder
-  const handleLoadTemplate = (tpl) => {
-    setBuilderState({
-      title: tpl.title,
-      role: tpl.role,
-      goal: tpl.goal,
-      context: tpl.context,
-      constraints: tpl.constraints,
-      tone: tpl.tone,
-      targetModel: tpl.targetModel,
-      category: tpl.category
+  // Share Link generator
+  const handleShareLink = () => {
+    const hash = packPromptStateToUrl(promptState, variableValues);
+    const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    navigator.clipboard.writeText(fullUrl).then(() => {
+      window.location.hash = hash;
+      alert('Shareable prompt link copied to clipboard!');
+    }).catch(() => {
+      prompt('Copy this link:', fullUrl);
     });
-    setVarValues({});
-    setSandboxPrompt(null);
-    setActiveTab('builder');
-    showToast(`Loaded template: "${tpl.title}"`, 'info');
   };
+
+  // Global Keyboard Shortcuts (Cmd/Ctrl + Enter, Cmd/Ctrl + S, Cmd/Ctrl + B)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const isCmdOrCtrl = e.metaKey || e.ctrlKey;
+      if (isCmdOrCtrl && e.key === 'Enter') {
+        e.preventDefault();
+        handleRunPrompt();
+      } else if (isCmdOrCtrl && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveToLibrary();
+      } else if (isCmdOrCtrl && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleRunPrompt, handleSaveToLibrary]);
 
   return (
-    <div className={`min-h-screen font-sans antialiased transition-colors duration-200 ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800'}`}>
-
-      {/* TOAST NOTIFICATION */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 animate-bounce flex items-center gap-3 px-4 py-3 rounded-xl shadow-xl border bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 border-slate-700">
-          {toast.type === 'success' && <CheckCircle2 className="w-5 h-5 text-emerald-400 dark:text-emerald-600" />}
-          {toast.type === 'error' && <AlertCircle className="w-5 h-5 text-rose-400 dark:text-rose-600" />}
-          {toast.type === 'info' && <Info className="w-5 h-5 text-indigo-400 dark:text-indigo-600" />}
-          <span className="text-sm font-medium">{toast.message}</span>
-        </div>
-      )}
-
-      {/* ENHANCE COMPARISON MODAL */}
-      {showEnhanceModal && enhancedDiff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="w-full max-w-3xl rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">
-                  <Wand2 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-lg">AI Magic Enhancement</h3>
-                  <p className="text-xs text-slate-500">Gemini 3.8 Flash optimized components</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowEnhanceModal(false)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600"
-                aria-label="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto py-4 space-y-4 text-sm">
-              {enhancedDiff.explanation && (
-                <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 text-indigo-900 dark:text-indigo-200 text-xs leading-relaxed">
-                  <strong>AI Insights:</strong> {enhancedDiff.explanation}
-                </div>
-              )}
-              {enhancedDiff.droppedVariables?.length > 0 && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 text-xs">
-                  <strong>Warning:</strong> the AI removed these placeholders: {enhancedDiff.droppedVariables.join(', ')}. Applying will break them.
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-                  <h4 className="font-semibold text-xs text-slate-400 uppercase tracking-wider mb-2">Original Goal</h4>
-                  <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{builderState.goal || 'N/A'}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
-                  <h4 className="font-semibold text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-2">Enhanced Goal</h4>
-                  <p className="text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{enhancedDiff.goal}</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-                  <h4 className="font-semibold text-xs text-slate-400 uppercase tracking-wider mb-2">Original Role</h4>
-                  <p className="text-slate-700 dark:text-slate-300">{builderState.role || 'N/A'}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
-                  <h4 className="font-semibold text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-2">Enhanced Role</h4>
-                  <p className="text-slate-800 dark:text-slate-200">{enhancedDiff.role}</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800">
-                  <h4 className="font-semibold text-xs text-slate-400 uppercase tracking-wider mb-2">Original Constraints</h4>
-                  <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">{builderState.constraints || 'N/A'}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/50">
-                  <h4 className="font-semibold text-xs text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-2">Enhanced Constraints</h4>
-                  <p className="text-slate-800 dark:text-slate-200 whitespace-pre-wrap">{enhancedDiff.constraints}</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3">
-              <button
-                onClick={() => setShowEnhanceModal(false)}
-                className="px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                Discard
-              </button>
-              <button
-                onClick={applyEnhancedDiff}
-                className="px-5 py-2 rounded-xl text-sm font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-500/20 transition flex items-center gap-2"
-              >
-                <Check className="w-4 h-4" />
-                Apply Changes
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TOP NAVBAR */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-slate-950/80 backdrop-blur-md px-4 lg:px-6 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased font-sans">
+      {/* Top Application Header */}
+      <header className="flex items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md z-40 shrink-0">
+        <div className="flex items-center gap-2.5">
           <button
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition"
-            title="Toggle Sidebar"
-            aria-label="Toggle Sidebar"
+            onClick={() => setSidebarOpen((prev) => !prev)}
+            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            title="Toggle Sidebar (Cmd/Ctrl + B)"
           >
-            {sidebarCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+            <Menu size={16} />
           </button>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
-              <Sparkles className="w-5 h-5" />
+
+          <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-600 text-white shadow-xs">
+              <Sparkles size={16} />
             </div>
             <div>
-              <h1 className="font-bold text-base tracking-tight leading-none bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-700 dark:from-white dark:via-indigo-200 dark:to-slate-300 bg-clip-text text-transparent">
-                PromptCraft Studio
+              <h1 className="text-xs font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
+                <span>PromptCraft Studio</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-semibold">
+                  IDE v2.0
+                </span>
               </h1>
-              <span className="text-[10px] font-medium text-slate-400 tracking-wider uppercase">AI Productivity Engine</span>
             </div>
           </div>
         </div>
 
-        {/* Quick Actions & Header Info */}
-        <div className="flex items-center gap-3">
-          {/* Target Model Selector Badge */}
-          <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-xs">
-            <span className="text-slate-400 font-medium">Model:</span>
-            <select
-              value={builderState.targetModel}
-              onChange={(e) => updateField('targetModel', e.target.value)}
-              className="bg-transparent font-semibold text-indigo-600 dark:text-indigo-400 focus:outline-none cursor-pointer"
-              aria-label="Target model"
-            >
-              <option value="ChatGPT">ChatGPT (GPT-4o)</option>
-              <option value="Claude">Claude 3.5</option>
-              <option value="Gemini">Gemini 3.8 Flash</option>
-              <option value="Midjourney">Midjourney v6</option>
-            </select>
-          </div>
-
-          {/* Quality Pill */}
-          <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900/40 text-xs font-semibold text-indigo-600 dark:text-indigo-300">
-            <Zap className="w-3.5 h-3.5 fill-current" />
-            <span>Score: {qualityMetrics.score}%</span>
-          </div>
-
-          {/* Theme Toggle Button */}
+        {/* Global Quick Command & Settings */}
+        <div className="flex items-center gap-2">
+          {/* Quick Palette Button */}
           <button
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition"
-            title="Toggle Theme"
-            aria-label="Toggle Theme"
+            onClick={() => setPaletteOpen(true)}
+            className="flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+            <Command size={13} />
+            <span className="hidden sm:inline">Commands</span>
+            <kbd className="hidden sm:inline text-[10px] font-mono px-1 py-0.5 rounded bg-slate-200 dark:bg-slate-700">
+              ⌘K
+            </kbd>
+          </button>
+
+          {/* Theme Toggle */}
+          <button
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+          >
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+
+          {/* Settings Drawer Button */}
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            title="Settings & BYOK Keys"
+          >
+            <Settings size={16} />
           </button>
         </div>
       </header>
 
-      {/* MAIN CONTAINER */}
-      <div className="flex min-h-[calc(100vh-57px)]">
+      {/* Main 3-Pane Workspace (Desktop layout + Mobile tab switching) */}
+      <div className="flex flex-1 min-h-0 overflow-hidden relative">
+        {/* PANE 1: LEFT SIDEBAR (Templates, Library, History) */}
+        <div className={`${mobileTab === 'templates' ? 'flex flex-1' : 'hidden'} md:flex h-full`}>
+          <Sidebar
+            isOpen={sidebarOpen}
+            onClose={() => setSidebarOpen(false)}
+            savedPrompts={savedPrompts}
+            onSelectSavedPrompt={(p) => {
+              setPromptState(p);
+              setMobileTab('editor');
+              saveSnapshot(`Opened: ${p.title}`);
+            }}
+            onDeleteSavedPrompt={handleDeleteSavedPrompt}
+            onToggleFavorite={handleToggleFavorite}
+            onSelectTemplate={handleSelectTemplate}
+            history={history}
+            onRestoreSnapshot={restoreSnapshot}
+            onClearHistory={clearHistory}
+          />
+        </div>
 
-        {/* COLLAPSIBLE SIDEBAR */}
-        <aside className={`transition-all duration-300 ease-in-out border-r border-slate-200 dark:border-slate-800/80 bg-white/50 dark:bg-slate-950/50 backdrop-blur-sm flex flex-col justify-between ${sidebarCollapsed ? 'w-16' : 'w-64'}`}>
-          <div className="p-3 space-y-1">
+        {/* PANE 2: CENTER PROMPT EDITOR */}
+        <div className={`${mobileTab === 'editor' ? 'flex flex-1' : 'hidden'} md:flex flex-1 min-w-0 h-full`}>
+          <PromptEditor
+            promptState={promptState}
+            onChange={setPromptState}
+            onRun={handleRunPrompt}
+            onSave={handleSaveToLibrary}
+            onCritique={handleCritiquePrompt}
+            onShare={handleShareLink}
+            isGenerating={streamA.isStreaming || streamB.isStreaming}
+            mode={mode}
+            onModeToggle={() => setMode((m) => (m === 'pro' ? 'guided' : 'pro'))}
+            variableValues={variableValues}
+            onVariableChange={handleVariableChange}
+          />
+        </div>
 
-            {/* Nav Links */}
-            {[
-              { id: 'builder', label: 'Modular Builder', icon: Wand2 },
-              { id: 'library', label: 'Saved Library', icon: Bookmark, badge: savedPrompts.length },
-              { id: 'gallery', label: 'Template Gallery', icon: LayoutGrid, badge: DEFAULT_TEMPLATES.length },
-              { id: 'sandbox', label: 'AI Sandbox', icon: Terminal },
-              { id: 'settings', label: 'Settings & Data', icon: SettingsIcon },
-            ].map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all ${
-                    isActive
-                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  aria-label={item.label}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && (
-                    <span className="flex-1 text-left truncate">{item.label}</span>
-                  )}
-                  {!sidebarCollapsed && item.badge !== undefined && (
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isActive ? 'bg-indigo-700 text-indigo-100' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Bottom Sidebar Info Card */}
-          {!sidebarCollapsed && (
-            <div className="p-4 m-3 rounded-2xl bg-gradient-to-br from-indigo-50 to-violet-50 dark:from-indigo-950/40 dark:to-slate-900 border border-indigo-100 dark:border-indigo-900/30 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-indigo-900 dark:text-indigo-200 mb-1">
-                <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                Pro Tip
-              </div>
-              <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                Use <code className="px-1 py-0.5 bg-indigo-100 dark:bg-indigo-900/60 rounded text-indigo-800 dark:text-indigo-300 font-mono text-[11px]">&#123;&#123;variable&#125;&#125;</code> tags to create reusable dynamic prompts.
-              </p>
-            </div>
-          )}
-        </aside>
-
-        {/* CONTENT AREA */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8 max-w-7xl mx-auto">
-
-          {/* ==================================================== */}
-          {/* TAB 1: MODULAR PROMPT BUILDER */}
-          {/* ==================================================== */}
-          {activeTab === 'builder' && (
-            <div className="space-y-6 animate-fadeIn">
-
-              {/* Builder Header Bar */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <input
-                    type="text"
-                    value={builderState.title}
-                    onChange={(e) => updateField('title', e.target.value)}
-                    placeholder="Prompt Title..."
-                    aria-label="Prompt title"
-                    className="text-2xl font-bold bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-indigo-500 focus:outline-none transition px-1 py-0.5 text-slate-900 dark:text-white"
-                  />
-                  <p className="text-xs text-slate-500 mt-1">Design modular prompts with dynamic variables & real-time health analysis.</p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleMagicEnhance}
-                    disabled={isEnhancing}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-medium text-sm shadow-md shadow-indigo-500/20 transition flex items-center gap-2 disabled:opacity-50"
-                  >
-                    {isEnhancing ? (
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Wand2 className="w-4 h-4" />
-                    )}
-                    <span>Magic AI Enhance</span>
-                  </button>
-
-                  <button
-                    onClick={handleSaveToLibrary}
-                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium text-sm transition flex items-center gap-2"
-                  >
-                    <Save className="w-4 h-4 text-indigo-500" />
-                    <span>Save Prompt</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* GRID: BUILDER INPUTS (LEFT) vs LIVE PREVIEW (RIGHT) */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-
-                {/* LEFT: FORM INPUTS (7 Columns) */}
-                <div className="lg:col-span-7 space-y-5">
-
-                  {/* Category & Target Model selectors */}
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="target-model" className="text-xs font-semibold uppercase tracking-wider text-slate-500">Target AI Model</label>
-                      <select
-                        id="target-model"
-                        value={builderState.targetModel}
-                        onChange={(e) => updateField('targetModel', e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none transition"
-                      >
-                        <option value="ChatGPT">ChatGPT (OpenAI)</option>
-                        <option value="Claude">Claude (Anthropic)</option>
-                        <option value="Gemini">Gemini (Google)</option>
-                        <option value="Midjourney">Midjourney / DALL-E</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label htmlFor="category" className="text-xs font-semibold uppercase tracking-wider text-slate-500">Category Tag</label>
-                      <select
-                        id="category"
-                        value={builderState.category}
-                        onChange={(e) => updateField('category', e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none transition"
-                      >
-                        {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                    </div>
-                  </div>
-
-                  {/* Field 1: Role / Persona */}
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="field-role" className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <Bot className="w-4 h-4 text-indigo-500" />
-                        1. Role / Persona
-                      </label>
-                      <span className="text-[11px] text-slate-400">Who should the AI act as?</span>
-                    </div>
-                    <input
-                      id="field-role"
-                      type="text"
-                      value={builderState.role}
-                      onChange={(e) => updateField('role', e.target.value)}
-                      placeholder="e.g. Senior Software Architect, Patient Socratic Tutor, Copywriter..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition"
-                    />
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {['Principal Architect', 'Executive Assistant', 'UX Researcher', 'Science Writer'].map(suggestion => (
-                        <button
-                          key={suggestion}
-                          onClick={() => updateField('role', suggestion)}
-                          className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950 hover:text-indigo-600 text-[11px] text-slate-500 transition"
-                        >
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Field 2: Goal / Action Statement */}
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="field-goal" className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <Zap className="w-4 h-4 text-amber-500" />
-                        2. Goal / Action Statement
-                      </label>
-                      <span className="text-[11px] text-slate-400">Supports &#123;&#123;variable&#125;&#125; placeholders</span>
-                    </div>
-                    <textarea
-                      id="field-goal"
-                      rows={3}
-                      value={builderState.goal}
-                      onChange={(e) => updateField('goal', e.target.value)}
-                      placeholder="What exact task should the AI complete? Use {{topic}} for dynamic fields..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition resize-none"
-                    />
-                  </div>
-
-                  {/* Field 3: Context & Background */}
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="field-context" className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-emerald-500" />
-                        3. Context & Background
-                      </label>
-                      <span className="text-[11px] text-slate-400">Target audience, domain or scenario constraints</span>
-                    </div>
-                    <textarea
-                      id="field-context"
-                      rows={2}
-                      value={builderState.context}
-                      onChange={(e) => updateField('context', e.target.value)}
-                      placeholder="Provide background information, target audience, or constraints context..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition resize-none"
-                    />
-                  </div>
-
-                  {/* Field 4: Constraints & Output Format */}
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="field-constraints" className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                        <SlidersHorizontal className="w-4 h-4 text-violet-500" />
-                        4. Constraints & Output Format
-                      </label>
-                      <span className="text-[11px] text-slate-400">Bullet points, length limits, forbidden terms</span>
-                    </div>
-                    <textarea
-                      id="field-constraints"
-                      rows={3}
-                      value={builderState.constraints}
-                      onChange={(e) => updateField('constraints', e.target.value)}
-                      placeholder="e.g. 1. Word limit: under 200 words. 2. Output as Markdown table."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-sm focus:ring-2 focus:ring-indigo-500 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition resize-none"
-                    />
-                  </div>
-
-                  {/* Field 5: Tone & Voice Selection */}
-                  <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-2">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
-                      5. Tone & Voice Selection
-                    </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {[
-                        'Professional & Direct',
-                        'Diplomatic & Assertive',
-                        'Encouraging & Socratic',
-                        'Technical & Concise',
-                        'Casual & Friendly',
-                        'Authoritative & SEO'
-                      ].map(t => (
-                        <button
-                          key={t}
-                          onClick={() => updateField('tone', t)}
-                          className={`px-3 py-2 rounded-xl text-xs font-medium border text-left transition ${
-                            builderState.tone === t
-                              ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-semibold'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                </div>
-
-                {/* RIGHT: ASSEMBLED PREVIEW & HEALTH SCORE (5 Columns) */}
-                <div className="lg:col-span-5 space-y-5 sticky top-20">
-
-                  {/* HEALTH & QUALITY SCORE CARD */}
-                  <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400">
-                          <Zap className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-sm">Prompt Health Analysis</h3>
-                          <p className="text-[11px] text-slate-400">Completeness checklist (length-based, not a quality judgment)</p>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-2xl font-black text-indigo-600 dark:text-indigo-400">{qualityMetrics.score}%</span>
-                      </div>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                      <div
-                        className="bg-gradient-to-r from-indigo-500 to-emerald-400 h-full transition-all duration-500 rounded-full"
-                        style={{ width: `${qualityMetrics.score}%` }}
-                      />
-                    </div>
-
-                    {/* Feedback Checklist */}
-                    <div className="space-y-1.5 pt-1">
-                      {qualityMetrics.feedback.map((tip, idx) => (
-                        <div key={idx} className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400">
-                          <span className="text-indigo-500 font-bold">•</span>
-                          <span>{tip}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* DYNAMIC VARIABLE INPUT PANEL (IF VARIABLES DETECTED) */}
-                  {detectedVariables.length > 0 && (
-                    <div className="p-4 rounded-2xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/50 dark:bg-amber-950/20 shadow-sm space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-semibold text-xs uppercase tracking-wider">
-                          <Tag className="w-3.5 h-3.5" />
-                          Dynamic Variables Detected ({detectedVariables.length})
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        {detectedVariables.map((v) => (
-                          <div key={v} className="flex items-center gap-2">
-                            <span className="text-xs font-mono px-2 py-1 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200">
-                              &#123;&#123;{v}&#125;&#125;
-                            </span>
-                            <input
-                              type="text"
-                              placeholder={`Value for ${v}...`}
-                              aria-label={`Value for ${v}`}
-                              value={varValues[v] || ''}
-                              onChange={(e) => setVarValues((prev) => ({ ...prev, [v]: e.target.value }))}
-                              className="flex-1 px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* REAL-TIME PROMPT ASSEMBLER PREVIEW */}
-                  <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-slate-900 text-slate-100 shadow-xl space-y-4">
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                      <div className="flex items-center gap-2">
-                        <Terminal className="w-4 h-4 text-emerald-400" />
-                        <span className="font-semibold text-xs tracking-wider uppercase text-slate-300">Assembled Prompt</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => handleCopy(assembledPrompt)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5"
-                          title="Copy text"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          Copy
-                        </button>
-                        <button
-                          onClick={() => {
-                            setSandboxPrompt(assembledPrompt);
-                            setActiveTab('sandbox');
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition flex items-center gap-1.5"
-                          title="Test in Sandbox"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          Test
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="max-h-80 overflow-y-auto pr-1">
-                      <pre className="text-xs font-mono leading-relaxed whitespace-pre-wrap text-slate-200">
-                        {assembledPrompt}
-                      </pre>
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Chars: {assembledPrompt.length}</span>
-                      <span>Words: {wordCount}</span>
-                      <span>Target: {builderState.targetModel}</span>
-                    </div>
-                  </div>
-
-                </div>
-
-              </div>
-
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 2: SAVED LIBRARY */}
-          {/* ==================================================== */}
-          {activeTab === 'library' && (
-            <div className="space-y-6 animate-fadeIn">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div>
-                  <h2 className="text-2xl font-bold">Saved Prompts Library</h2>
-                  <p className="text-xs text-slate-500 mt-1">Manage, search, tag, and export your personal collection of optimized prompts.</p>
-                </div>
-                <button
-                  onClick={() => {
-                    setBuilderState({
-                      title: 'New Custom Prompt',
-                      role: '',
-                      goal: '',
-                      context: '',
-                      constraints: '',
-                      tone: 'Professional & Direct',
-                      targetModel: 'ChatGPT',
-                      category: 'Productivity'
-                    });
-                    setVarValues({});
-                    setSandboxPrompt(null);
-                    setActiveTab('builder');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm transition flex items-center gap-2 self-start"
-                >
-                  <Plus className="w-4 h-4" />
-                  Create New Prompt
-                </button>
-              </div>
-
-              {/* SAVED CARDS GRID */}
-              {savedPrompts.length === 0 ? (
-                <div className="py-16 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50">
-                  <Bookmark className="w-12 h-12 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
-                  <h3 className="font-semibold text-slate-700 dark:text-slate-300">No saved prompts yet</h3>
-                  <p className="text-xs text-slate-400 mt-1">Build a prompt and click "Save Prompt" to build your collection.</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {savedPrompts.map((p) => (
-                    <div key={p.id} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-4">
-                      <div className="space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-bold text-slate-900 dark:text-slate-100 text-base leading-snug">{p.title}</h3>
-                          <button
-                            onClick={() => {
-                              setSavedPrompts(prev => prev.map(sp => sp.id === p.id ? { ...sp, isFavorite: !sp.isFavorite } : sp));
-                            }}
-                            className="p-1 text-slate-300 hover:text-amber-400 transition"
-                            aria-label="Toggle favorite"
-                          >
-                            <Star className={`w-4 h-4 ${p.isFavorite ? 'fill-amber-400 text-amber-400' : ''}`} />
-                          </button>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-[10px] font-semibold">
-                            {p.targetModel}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-medium">
-                            {p.category}
-                          </span>
-                        </div>
-
-                        <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-3 leading-relaxed">
-                          {p.goal || p.role}
-                        </p>
-                      </div>
-
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400 font-medium">Score: {p.qualityScore}%</span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => {
-                              setBuilderState({
-                                title: p.title,
-                                role: p.role,
-                                goal: p.goal,
-                                context: p.context,
-                                constraints: p.constraints,
-                                tone: p.tone,
-                                targetModel: p.targetModel,
-                                category: p.category
-                              });
-                              setVarValues({});
-                              setSandboxPrompt(null);
-                              setActiveTab('builder');
-                            }}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition"
-                            title="Edit in Builder"
-                            aria-label="Edit in Builder"
-                          >
-                            <Wand2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => {
-                              const full = `Role: ${p.role}\nGoal: ${p.goal}\nContext: ${p.context}\nConstraints: ${p.constraints}\nTone: ${p.tone}`;
-                              handleCopy(full, p.title);
-                            }}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition"
-                            title="Copy prompt"
-                            aria-label="Copy prompt"
-                          >
-                            <Copy className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => setSavedPrompts(prev => prev.filter(sp => sp.id !== p.id))}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-500 transition"
-                            title="Delete"
-                            aria-label="Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 3: TEMPLATE GALLERY */}
-          {/* ==================================================== */}
-          {activeTab === 'gallery' && (
-            <div className="space-y-6 animate-fadeIn">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-2xl font-bold">Template Gallery</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  {filteredTemplates.length} of {DEFAULT_TEMPLATES.length} starter templates across {TEMPLATE_GROUPS.length} fields. Treat them as drafts: test and adjust before relying on the output.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <input
-                  type="search"
-                  value={galleryQuery}
-                  onChange={(e) => setGalleryQuery(e.target.value)}
-                  placeholder="Search by job, task or tag (e.g. animator, SQL, resume)..."
-                  aria-label="Search templates"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none transition"
-                />
-                <div className="flex flex-wrap gap-2">
-                  {['All', ...TEMPLATE_GROUPS].map((g) => (
-                    <button
-                      key={g}
-                      onClick={() => setGalleryGroup(g)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
-                        galleryGroup === g
-                          ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 font-semibold'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {filteredTemplates.length === 0 ? (
-                <div className="py-16 text-center rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50">
-                  <h3 className="font-semibold text-slate-700 dark:text-slate-300">No templates match</h3>
-                  <p className="text-xs text-slate-400 mt-1">Try a different keyword or choose All.</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  {filteredTemplates.map((tpl) => (
-                    <div key={tpl.id} className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 shadow-sm hover:shadow-md transition flex flex-col justify-between space-y-4">
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-[10px] font-bold tracking-wider uppercase">
-                            {tpl.profession}
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-medium">
-                            {tpl.group}
-                          </span>
-                        </div>
-                        <h3 className="font-bold text-slate-900 dark:text-slate-100 text-base">{tpl.title}</h3>
-
-                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 text-xs space-y-1">
-                          <p className="text-slate-700 dark:text-slate-300 font-medium"><strong>Role:</strong> {tpl.role}</p>
-                          <p className="text-slate-600 dark:text-slate-400 line-clamp-2"><strong>Goal:</strong> {tpl.goal}</p>
-                        </div>
-                      </div>
-
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                        <span className="text-[11px] text-slate-400">Written for: {tpl.targetModel}</span>
-                        <button
-                          onClick={() => handleLoadTemplate(tpl)}
-                          className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-xs transition flex items-center gap-1.5"
-                        >
-                          <span>Use Template</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 4: AI SANDBOX */}
-          {/* ==================================================== */}
-          {activeTab === 'sandbox' && (
-            <div className="space-y-6 animate-fadeIn">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <div>
-                  <h2 className="text-2xl font-bold">Gemini AI Sandbox</h2>
-                  <p className="text-xs text-slate-500 mt-1">Test your assembled prompts live against Gemini 3.8 Flash model in real-time.</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-                {/* Input Prompt Box */}
-                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="sandbox-input" className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-2">
-                      <Terminal className="w-4 h-4 text-indigo-500" />
-                      Input Prompt Payload
-                    </label>
-                    <button
-                      onClick={() => setSandboxPrompt(null)}
-                      className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                    >
-                      Sync with Builder
-                    </button>
-                  </div>
-
-                  <textarea
-                    id="sandbox-input"
-                    rows={12}
-                    value={sandboxPrompt ?? assembledPrompt}
-                    onChange={(e) => setSandboxPrompt(e.target.value)}
-                    placeholder="Paste or write prompt payload here..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none transition resize-none leading-relaxed"
-                  />
-
-                  <button
-                    onClick={handleRunSandbox}
-                    disabled={isSandboxRunning}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-medium text-sm shadow-md shadow-indigo-500/20 transition flex items-center justify-center gap-2 disabled:opacity-50"
-                  >
-                    {isSandboxRunning ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Running in Gemini 3.8 Flash...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-4 h-4 fill-current" />
-                        <span>Run Prompt Payload</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* Output Sandbox Box */}
-                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 shadow-xl space-y-4 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
-                      <div className="flex items-center gap-2">
-                        <Bot className="w-4 h-4 text-emerald-400" />
-                        <span className="font-semibold text-xs tracking-wider uppercase text-slate-300">Live AI Output</span>
-                      </div>
-                      {sandboxResponse && (
-                        <button
-                          onClick={() => handleCopy(sandboxResponse, 'AI Response')}
-                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5"
-                        >
-                          <Copy className="w-3 h-3" />
-                          Copy Output
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="max-h-[360px] overflow-y-auto pr-2">
-                      {isSandboxRunning ? (
-                        <div className="py-12 text-center text-slate-400 space-y-2">
-                          <RefreshCw className="w-8 h-8 animate-spin mx-auto text-indigo-400" />
-                          <p className="text-xs font-medium">Generating intelligent response...</p>
-                        </div>
-                      ) : sandboxResponse ? (
-                        <pre className="text-xs font-mono whitespace-pre-wrap leading-relaxed text-slate-200">
-                          {sandboxResponse}
-                        </pre>
-                      ) : (
-                        <div className="py-16 text-center text-slate-500 text-xs">
-                          Click "Run Prompt Payload" to execute against Gemini AI.
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {sandboxTokens && (
-                    <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                      <span>Latency: {sandboxTokens.time}s</span>
-                      <span>Output words: {sandboxTokens.words}</span>
-                    </div>
-                  )}
-                </div>
-
-              </div>
-            </div>
-          )}
-
-          {/* ==================================================== */}
-          {/* TAB 5: SETTINGS */}
-          {/* ==================================================== */}
-          {activeTab === 'settings' && (
-            <div className="space-y-6 max-w-3xl animate-fadeIn">
-              <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <h2 className="text-2xl font-bold">Settings & Data Management</h2>
-                <p className="text-xs text-slate-500 mt-1">Configure workspace defaults, export data backups, or restore factory defaults.</p>
-              </div>
-
-              <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm space-y-6">
-                <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-                  <div>
-                    <h3 className="font-semibold text-sm">AI Access Code</h3>
-                    <p className="text-xs text-slate-400">Required for Magic Enhance and the Sandbox. Kept for this browser session only.</p>
-                  </div>
-                  <input
-                    type="password"
-                    value={accessCode}
-                    onChange={(e) => { setAccessCodeState(e.target.value); setAccessCode(e.target.value); }}
-                    placeholder="Enter code"
-                    aria-label="AI access code"
-                    className="w-44 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
-                  />
-                </div>
-
-                {/* Theme Selector */}
-                <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-                  <div>
-                    <h3 className="font-semibold text-sm">Interface Appearance</h3>
-                    <p className="text-xs text-slate-400">Choose your preferred light or dark palette</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setTheme('light')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${theme === 'light' ? 'border-indigo-600 bg-indigo-50 text-indigo-600' : 'border-slate-200 dark:border-slate-800'}`}
-                    >
-                      Light Mode
-                    </button>
-                    <button
-                      onClick={() => setTheme('dark')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${theme === 'dark' ? 'border-indigo-600 bg-indigo-950 text-indigo-400' : 'border-slate-200 dark:border-slate-800'}`}
-                    >
-                      Dark Mode
-                    </button>
-                  </div>
-                </div>
-
-                {/* Export Data */}
-                <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-                  <div>
-                    <h3 className="font-semibold text-sm">Export Saved Prompts Backup</h3>
-                    <p className="text-xs text-slate-400">Download all saved prompts as JSON file</p>
-                  </div>
-                  <button
-                    onClick={handleExport}
-                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium transition flex items-center gap-2"
-                  >
-                    <Download className="w-4 h-4" />
-                    Download JSON
-                  </button>
-                </div>
-
-                {/* Clear Local Storage */}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-semibold text-sm text-rose-600 dark:text-rose-400">Reset Local Storage</h3>
-                    <p className="text-xs text-slate-400">Reset saved prompts to initial default state</p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      if (window.confirm('Reset saved prompts to factory default?')) {
-                        setSavedPrompts(INITIAL_SAVED_PROMPTS);
-                        try { localStorage.removeItem('promptcraft_saved'); } catch { /* storage unavailable */ }
-                        showToast('Reset to default library state.', 'info');
-                      }
-                    }}
-                    className="px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-950 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-xs font-medium transition flex items-center gap-2"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Reset Prompts
-                  </button>
-                </div>
-
-              </div>
-            </div>
-          )}
-
-        </main>
+        {/* PANE 3: RIGHT OUTPUT & TELEMETRY PANE */}
+        <div className={`${mobileTab === 'output' ? 'flex flex-1' : 'hidden'} md:flex flex-1 min-w-0 h-full`}>
+          <OutputPane
+            output={streamA.output}
+            isStreaming={streamA.isStreaming}
+            error={streamA.error}
+            telemetry={streamA.telemetry}
+            onStop={() => {
+              streamA.stopStream();
+              streamB.stopStream();
+            }}
+            onOpenExportModal={() => setExportModalOpen(true)}
+            isAbMode={isAbMode}
+            onToggleAbMode={() => setIsAbMode((prev) => !prev)}
+            variantBOutput={streamB.output}
+            variantBTelemetry={streamB.telemetry}
+            isVariantBStreaming={streamB.isStreaming}
+            modelA={modelParams.model}
+            modelB="gpt-4o"
+            targetModel={promptState.targetModel}
+            promptText={assemblePrompt(promptState, variableValues)}
+          />
+        </div>
       </div>
 
+      {/* Mobile Bottom Tab Bar (< 768px) */}
+      <div className="flex md:hidden items-center justify-around border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 py-2 px-3 z-40 shrink-0">
+        <button
+          onClick={() => setMobileTab('templates')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-medium transition-colors ${
+            mobileTab === 'templates'
+              ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <BookOpen size={16} />
+          <span>Packs</span>
+        </button>
+        <button
+          onClick={() => setMobileTab('editor')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-medium transition-colors ${
+            mobileTab === 'editor'
+              ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Code size={16} />
+          <span>Editor</span>
+        </button>
+        <button
+          onClick={() => setMobileTab('output')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-medium relative transition-colors ${
+            mobileTab === 'output'
+              ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
+              : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+          }`}
+        >
+          <Terminal size={16} />
+          {streamA.isStreaming && (
+            <span className="absolute top-0 right-3 w-2 h-2 rounded-full bg-indigo-500 animate-ping" />
+          )}
+          <span>Output</span>
+        </button>
+      </div>
+
+      {/* MODALS & DRAWERS */}
+      <SettingsDrawer
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        modelParams={modelParams}
+        onChangeModelParams={setModelParams}
+        byokKeys={byokKeys}
+        onChangeByokKeys={handleByokChange}
+        accessCode={accessCode}
+        onChangeAccessCode={handleAccessCodeChange}
+        jsonSchema={promptState.jsonSchema}
+        onChangeJsonSchema={(schema) => setPromptState((prev) => ({ ...prev, jsonSchema: schema }))}
+      />
+
+      <CommandPalette
+        isOpen={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onRun={handleRunPrompt}
+        onSave={handleSaveToLibrary}
+        onCritique={handleCritiquePrompt}
+        onToggleAb={() => setIsAbMode((prev) => !prev)}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleMode={() => setMode((m) => (m === 'pro' ? 'guided' : 'pro'))}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenExport={() => setExportModalOpen(true)}
+        theme={theme}
+        mode={mode}
+        templates={allTemplatesList}
+        onSelectTemplate={handleSelectTemplate}
+      />
+
+      <ExportCodeModal
+        isOpen={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        promptState={promptState}
+        variableValues={variableValues}
+        modelParams={modelParams}
+      />
+
+      <CritiqueModal
+        isOpen={critiqueModalOpen}
+        onClose={() => setCritiqueModalOpen(false)}
+        critiqueData={critiqueData}
+        isLoading={critiqueLoading}
+        onApplyUpgrade={(upgraded) => {
+          setPromptState(upgraded);
+          saveSnapshot('Applied AI Upgrade');
+        }}
+      />
     </div>
   );
 }

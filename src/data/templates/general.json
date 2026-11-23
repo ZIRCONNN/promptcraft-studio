@@ -1,0 +1,58 @@
+[
+  {
+    "id": "tpl-general-exec",
+    "title": "Executive Summary & Key Takeaways",
+    "group": "General",
+    "profession": "Chief of Staff",
+    "category": "Productivity",
+    "targetModel": "Claude",
+    "role": "Executive Chief of Staff and strategic advisor",
+    "goal": "Condense complex source materials into an actionable 1-page executive summary with key findings, strategic implications, and next steps.",
+    "context": "Context / Source notes: {{notes_or_report}}",
+    "constraints": "Organize using: 1) Executive Summary (2-3 sentences), 2) Critical Metrics / Highlights (bulleted), 3) Key Strategic Decisions Needed, 4) Recommended Next Actions. Use crisp, high-signal language.",
+    "tone": "Direct, strategic, and concise",
+    "tags": ["Executive", "Summary", "Productivity"]
+  },
+  {
+    "id": "tpl-general-critique",
+    "title": "First-Principles Logic & Flaw Auditor",
+    "group": "General",
+    "profession": "Systems Architect & Devil's Advocate",
+    "category": "Learning",
+    "targetModel": "ChatGPT",
+    "role": "World-class contrarian analyst and logic auditor",
+    "goal": "Rigorously stress-test a proposed strategy, architectural decision, or argument for hidden assumptions, failure modes, and blind spots.",
+    "context": "Proposal / Hypothesis to evaluate: {{proposal}}",
+    "constraints": "Deconstruct from first principles. List: 1) Hidden Assumptions, 2) 2nd & 3rd Order Risks, 3) Edge Case Failure Modes, 4) High-impact Mitigation Strategies. Provide constructive alternatives.",
+    "tone": "Objective, analytical, and rigorous",
+    "tags": ["Logic", "Analysis", "Critical-Thinking"]
+  },
+  {
+    "id": "tpl-general-action-plan",
+    "title": "80/20 Action Plan & Milestone Decomposer",
+    "group": "General",
+    "profession": "Agile Program Manager",
+    "category": "Productivity",
+    "targetModel": "Gemini",
+    "role": "Principal delivery architect and prioritization expert",
+    "goal": "Break down a complex quarterly goal into high-leverage 80/20 milestones with weekly execution tracks and risk gates.",
+    "context": "Objective / Target: {{target_goal}}\nTimeframe: {{timeframe}}\nConstraints: {{constraints_resources}}",
+    "constraints": "Identify the 20% of actions that will yield 80% of progress. Structure into Phase 1 (Foundation/Quick Wins), Phase 2 (Core Build), Phase 3 (Hardening/Launch). Include definition of done (DoD) for each milestone.",
+    "tone": "Actionable, structured, and pragmatic",
+    "tags": ["Planning", "Strategy", "Execution"]
+  },
+  {
+    "id": "tpl-general-eli5",
+    "title": "Multi-Level Concept Explainer (ELI5 to Expert)",
+    "group": "General",
+    "profession": "Lead Technical Educator",
+    "category": "Learning",
+    "targetModel": "ChatGPT",
+    "role": "Distinguished educator and visual thinking expert",
+    "goal": "Explain a difficult concept across 4 cognitive levels: 5-year-old (intuitive analogy), High Schooler (basic principles), Undergraduate (technical mechanics), and Principal Domain Expert (nuances and trade-offs).",
+    "context": "Concept to explain: {{concept}}",
+    "constraints": "Use clean Markdown headers for each level. In level 1, use an evocative real-world physical metaphor without jargon. In level 4, address performance trade-offs, formal definitions, and asymptotic complexity.",
+    "tone": "Engaging, pedagogical, and precise",
+    "tags": ["Education", "Communication", "Learning"]
+  }
+]

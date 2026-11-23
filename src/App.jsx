@@ -484,6 +484,15 @@ export default function App() {
             modelB="gpt-4o"
             targetModel={promptState.targetModel}
             promptText={assemblePrompt(promptState, variableValues)}
+            onSendToContext={(responseText) => {
+              const previousBlock = `\n\n<previous_output>\n${responseText}\n</previous_output>`;
+              setPromptState((prev) => ({
+                ...prev,
+                userPrompt: (prev.userPrompt || '') + previousBlock,
+                context: prev.context ? prev.context + previousBlock : prev.context,
+              }));
+              saveSnapshot('Appended output to context');
+            }}
           />
         </div>
       </div>

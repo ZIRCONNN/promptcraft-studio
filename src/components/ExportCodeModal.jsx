@@ -19,6 +19,7 @@ export default function ExportCodeModal({
       systemPrompt: promptState.systemPrompt,
       targetModel: modelParams.model || 'gemini-3.8-flash',
       temperature: modelParams.temperature ?? 0.7,
+      topP: modelParams.topP ?? 0.95,
       jsonSchema: promptState.jsonSchema,
     });
   }, [promptState, variableValues, modelParams]);

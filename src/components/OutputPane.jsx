@@ -10,6 +10,7 @@ import {
   Cpu,
   Layers,
   FileCode,
+  ArrowDownToLine,
 } from 'lucide-react';
 import { renderMarkdown } from '../lib/renderMarkdown';
 
@@ -29,8 +30,10 @@ export default function OutputPane({
   modelB = 'gpt-4o',
   targetModel = '',
   promptText = '',
+  onSendToContext,
 }) {
   const [copied, setCopied] = useState(false);
+  const [sentContext, setSentContext] = useState(false);
   const [copiedMidjourney, setCopiedMidjourney] = useState(false);
   const [viewMode, setViewMode] = useState('formatted'); // 'formatted' | 'raw'
 
@@ -53,6 +56,13 @@ export default function OutputPane({
     } catch (err) {
       console.warn('Copy Midjourney failed:', err);
     }
+  };
+
+  const handleSendToContext = () => {
+    if (!output || !onSendToContext) return;
+    onSendToContext(output);
+    setSentContext(true);
+    setTimeout(() => setSentContext(false), 2000);
   };
 
   return (
@@ -129,9 +139,24 @@ export default function OutputPane({
             disabled={!output}
             className="p-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors disabled:opacity-30"
             title="Copy Output"
+            aria-label="Copy Output to Clipboard"
           >
             {copied ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
           </button>
+
+          {/* Send to Context Button */}
+          {onSendToContext && (
+            <button
+              onClick={handleSendToContext}
+              disabled={!output}
+              className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors disabled:opacity-30"
+              title="Append output into <previous_output> block in prompt editor"
+              aria-label="Send Output to Prompt Context"
+            >
+              {sentContext ? <Check size={13} className="text-emerald-500" /> : <ArrowDownToLine size={13} />}
+              <span className="hidden sm:inline">Send to Context</span>
+            </button>
+          )}
 
           {/* Midjourney Action */}
           {targetModel === 'Midjourney' && (

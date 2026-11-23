@@ -227,6 +227,7 @@ export default function PromptEditor({
           <button
             onClick={onShare}
             title="Generate Shareable URL State Link"
+            aria-label="Share Prompt State"
             className="p-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
           >
             <Share2 size={15} />
@@ -236,6 +237,7 @@ export default function PromptEditor({
           <button
             onClick={onSave}
             title="Save Snapshot to Library (Cmd/Ctrl + S)"
+            aria-label="Save Snapshot to Library"
             className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors shrink-0"
           >
             <Save size={13} />
@@ -247,6 +249,7 @@ export default function PromptEditor({
             onClick={onRun}
             disabled={isGenerating}
             title="Execute Prompt (Cmd/Ctrl + Enter)"
+            aria-label="Execute Prompt"
             className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-all active:scale-95 disabled:opacity-50 shrink-0"
           >
             <Play size={13} className={isGenerating ? 'animate-pulse' : ''} />
@@ -366,6 +369,8 @@ export default function PromptEditor({
                 <button
                   onClick={() => removeAttachment(idx)}
                   className="text-slate-400 hover:text-rose-500 ml-1"
+                  title="Remove attachment"
+                  aria-label={`Remove attachment ${att.name}`}
                 >
                   <X size={12} />
                 </button>
@@ -442,6 +447,8 @@ export default function PromptEditor({
                           <button
                             onClick={() => removeFewShot(idx)}
                             className="text-slate-400 hover:text-rose-500"
+                            title="Remove few-shot example"
+                            aria-label={`Remove few-shot example ${idx + 1}`}
                           >
                             <Trash2 size={13} />
                           </button>
@@ -509,6 +516,8 @@ export default function PromptEditor({
                           <button
                             onClick={() => removeChainStep(idx)}
                             className="text-slate-400 hover:text-rose-500"
+                            title="Remove workflow step"
+                            aria-label={`Remove step ${idx + 1}`}
                           >
                             <Trash2 size={13} />
                           </button>

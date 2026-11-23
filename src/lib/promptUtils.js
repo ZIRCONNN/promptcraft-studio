@@ -441,33 +441,67 @@ export function unpackPromptStateFromUrl(hashString) {
 /**
  * Generates ready-to-run SDK snippets in TypeScript, Python, and cURL.
  */
-export function generateCodeSnippets({ promptText, systemPrompt, targetModel = 'gemini-3.8-flash', temperature = 0.7, jsonSchema = null }) {
+export function generateCodeSnippets({ promptText, systemPrompt, targetModel = 'gemini-3.8-flash', temperature = 0.7, topP = 0.95, jsonSchema = null }) {
   const isOpenAI = targetModel.includes('gpt');
 
   // cURL snippet
-  const curlSnippet = `curl https://api.openai.com/v1/chat/completions \\
+  const curlSnippet = isOpenAI
+    ? `curl https://api.openai.com/v1/chat/completions \\
   -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer $API_KEY" \\
+  -H "Authorization: Bearer $OPENAI_API_KEY" \\
   -d '{
-    "model": "${isOpenAI ? targetModel : 'gpt-4o'}",
+    "model": "${targetModel}",
     "temperature": ${temperature},
+    "top_p": ${topP},
     "messages": [
       ${systemPrompt ? `{"role": "system", "content": ${JSON.stringify(systemPrompt)}},` : ''}
       {"role": "user", "content": ${JSON.stringify(promptText)}}
-    ]
+    ]${jsonSchema ? `,\n    "response_format": {"type": "json_object"}` : ''}
+  }'`
+    : `curl "https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=$GEMINI_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "contents": [{"role": "user", "parts": [{"text": ${JSON.stringify(promptText)}}]}],
+    ${systemPrompt ? `"systemInstruction": {"parts": [{"text": ${JSON.stringify(systemPrompt)}}]},` : ''}
+    "generationConfig": {
+      "temperature": ${temperature},
+      "topP": ${topP}${jsonSchema ? `,\n      "responseMimeType": "application/json",\n      "responseSchema": ${JSON.stringify(jsonSchema)}` : ''}
+    }
   }'`;
 
   // TypeScript snippet
-  const tsSnippet = `import { GoogleGenAI } from '@google/genai';
+  const tsSnippet = isOpenAI
+    ? `import OpenAI from 'openai';
+
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+async function runPrompt() {
+  const completion = await openai.chat.completions.create({
+    model: '${targetModel}',
+    temperature: ${temperature},
+    top_p: ${topP},
+    messages: [
+      ${systemPrompt ? `{ role: 'system', content: ${JSON.stringify(systemPrompt)} },` : ''}
+      { role: 'user', content: ${JSON.stringify(promptText)} },
+    ],
+    ${jsonSchema ? `response_format: { type: 'json_object' },` : ''}
+  });
+
+  console.log(completion.choices[0].message.content);
+}
+
+runPrompt();`
+    : `import { GoogleGenAI } from '@google/genai';
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 async function runPrompt() {
   const response = await ai.models.generateContent({
-    model: '${targetModel.includes('gemini') ? targetModel : 'gemini-3.8-flash'}',
+    model: '${targetModel}',
     contents: ${JSON.stringify(promptText)},
     config: {
       temperature: ${temperature},
+      topP: ${topP},
       ${systemPrompt ? `systemInstruction: ${JSON.stringify(systemPrompt)},` : ''}
       ${jsonSchema ? `responseMimeType: 'application/json',\n      responseSchema: ${JSON.stringify(jsonSchema, null, 6)},` : ''}
     }
@@ -479,18 +513,38 @@ async function runPrompt() {
 runPrompt();`;
 
   // Python snippet
-  const pythonSnippet = `from google import genai
+  const pythonSnippet = isOpenAI
+    ? `import os
+from openai import OpenAI
+
+client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+
+response = client.chat.completions.create(
+    model="${targetModel}",
+    temperature=${temperature},
+    top_p=${topP},
+    messages=[
+        ${systemPrompt ? `{"role": "system", "content": ${JSON.stringify(systemPrompt)}},` : ''}
+        {"role": "user", "content": ${JSON.stringify(promptText)}},
+    ],
+    ${jsonSchema ? `response_format={"type": "json_object"},` : ''}
+)
+
+print(response.choices[0].message.content)`
+    : `from google import genai
 from google.genai import types
 import os
 
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 response = client.models.generate_content(
-    model="${targetModel.includes('gemini') ? targetModel : 'gemini-3.8-flash'}",
+    model="${targetModel}",
     contents=${JSON.stringify(promptText)},
     config=types.GenerateContentConfig(
         temperature=${temperature},
+        top_p=${topP},
         ${systemPrompt ? `system_instruction=${JSON.stringify(systemPrompt)},` : ''}
+        ${jsonSchema ? `response_mime_type="application/json",\n        response_schema=${JSON.stringify(jsonSchema)},` : ''}
     ),
 )
 

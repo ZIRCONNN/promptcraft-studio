@@ -13,6 +13,36 @@ export const MODEL_FALLBACK_CHAINS = {
   'gemini-3.1-flash-lite': ['gemini-3.1-flash-lite'],
 };
 
+// In-memory per-IP rate limiter for default server demo key (max 15 requests per 60 seconds)
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MAX_REQUESTS_PER_WINDOW = 15;
+const ipRateLimitMap = new Map();
+
+function isRateLimited(ip) {
+  if (!ip) return false;
+  const now = Date.now();
+  const record = ipRateLimitMap.get(ip) || { count: 0, resetTime: now + RATE_LIMIT_WINDOW_MS };
+
+  if (now > record.resetTime) {
+    record.count = 1;
+    record.resetTime = now + RATE_LIMIT_WINDOW_MS;
+    ipRateLimitMap.set(ip, record);
+    return false;
+  }
+
+  record.count += 1;
+  ipRateLimitMap.set(ip, record);
+
+  // Periodically clean up expired entries to avoid memory leak
+  if (ipRateLimitMap.size > 10_000) {
+    for (const [key, val] of ipRateLimitMap.entries()) {
+      if (now > val.resetTime) ipRateLimitMap.delete(key);
+    }
+  }
+
+  return record.count > MAX_REQUESTS_PER_WINDOW;
+}
+
 // Retry backoff delays with jitter (1s, 2s, 4s)
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
 
@@ -74,6 +104,19 @@ export async function handleLlmRequest(request) {
   const defaultApiKey = process.env.GEMINI_API_KEY;
   const configuredAccessCode = process.env.ACCESS_CODE;
   const byokKey = request.headers.get('x-byok-key');
+
+  // Rate limit public default demo key (15 requests per 60s per IP)
+  if (!byokKey) {
+    const forwarded = request.headers.get('x-forwarded-for');
+    const clientIp = forwarded ? forwarded.split(',')[0].trim() : 'client-ip';
+    if (isRateLimited(clientIp)) {
+      return json(
+        { error: 'Rate limit exceeded on default demo key. Wait 1 minute or add your own API key in BYOK Settings.' },
+        429,
+        { 'Retry-After': '60' }
+      );
+    }
+  }
 
   // Only enforce access code verification when ACCESS_CODE is configured and non-empty,
   // and no client-provided BYOK key was supplied.

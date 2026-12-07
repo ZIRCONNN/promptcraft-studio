@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Play,
   Save,
@@ -13,8 +13,11 @@ import {
   Trash2,
   X,
   Paperclip,
+  Copy,
+  Check,
+  Eye,
 } from 'lucide-react';
-import { detectVariables, lintPromptGuardrails } from '../lib/promptUtils';
+import { detectVariables, lintPromptGuardrails, compileFinalPrompt, estimateTokens } from '../lib/promptUtils';
 
 export default function PromptEditor({
   promptState,
@@ -29,8 +32,42 @@ export default function PromptEditor({
   variableValues,
   onVariableChange,
 }) {
-  const [editorTab, setEditorTab] = useState('system'); // 'system' | 'user' | 'fewshot' | 'chain' | 'schema'
+  const [editorTab, setEditorTab] = useState('system'); // 'system' | 'user' | 'fewshot' | 'chain' | 'preview'
+  const [showGuidedPreview, setShowGuidedPreview] = useState(false);
   const [showVariableDrawer, setShowVariableDrawer] = useState(true);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+  const compiledPrompt = useMemo(
+    () => compileFinalPrompt(promptState, variableValues),
+    [promptState, variableValues]
+  );
+
+  const compiledTokens = useMemo(
+    () => estimateTokens(compiledPrompt),
+    [compiledPrompt]
+  );
+
+  const handleCopyPrompt = useCallback(async () => {
+    if (!compiledPrompt) return;
+    try {
+      await navigator.clipboard.writeText(compiledPrompt);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch (err) {
+      console.warn('Copy prompt failed:', err);
+    }
+  }, [compiledPrompt]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopyPrompt();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleCopyPrompt]);
 
   // Detect variables dynamically across all prompt fields
   const detectedVars = useMemo(() => {
@@ -244,16 +281,28 @@ export default function PromptEditor({
             <span className="hidden sm:inline">Save</span>
           </button>
 
-          {/* Run Prompt */}
+          {/* Copy Prompt (Primary Action) */}
+          <button
+            onClick={handleCopyPrompt}
+            disabled={!compiledPrompt}
+            title="Copy Compiled Prompt (Cmd/Ctrl + Shift + C)"
+            aria-label="Copy Compiled Prompt"
+            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-all active:scale-95 disabled:opacity-50 shrink-0"
+          >
+            {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
+            <span>{copiedPrompt ? 'Copied!' : 'Copy Prompt'}</span>
+          </button>
+
+          {/* Test Run (Secondary Action) */}
           <button
             onClick={onRun}
             disabled={isGenerating}
-            title="Execute Prompt (Cmd/Ctrl + Enter)"
-            aria-label="Execute Prompt"
-            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-all active:scale-95 disabled:opacity-50 shrink-0"
+            title="Test Run Prompt via API (Cmd/Ctrl + Enter)"
+            aria-label="Test Run Prompt"
+            className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
           >
-            <Play size={13} className={isGenerating ? 'animate-pulse' : ''} />
-            <span>{isGenerating ? 'Streaming...' : 'Run Prompt'}</span>
+            <Play size={13} className={isGenerating ? 'animate-pulse text-indigo-500' : 'text-indigo-500'} />
+            <span>{isGenerating ? 'Streaming...' : 'Test Run'}</span>
           </button>
         </div>
       </div>
@@ -301,6 +350,17 @@ export default function PromptEditor({
               }`}
             >
               Chaining ({(promptState.chainSteps || []).length})
+            </button>
+            <button
+              onClick={() => setEditorTab('preview')}
+              className={`py-2 px-3 border-b-2 font-medium transition-all flex items-center gap-1 ${
+                editorTab === 'preview'
+                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Eye size={12} />
+              <span>Compiled Preview</span>
             </button>
           </div>
 
@@ -535,12 +595,81 @@ export default function PromptEditor({
                 )}
               </div>
             )}
+            {/* COMPILED PREVIEW TAB */}
+            {editorTab === 'preview' && (
+              <div className="flex-1 flex flex-col min-h-0 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="flex items-center gap-3">
+                    <span>Ready-to-paste compiled prompt (variables substituted)</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-400">
+                      {compiledPrompt.length} chars · ~{compiledTokens} tokens
+                    </span>
+                  </div>
+                  <button
+                    onClick={handleCopyPrompt}
+                    disabled={!compiledPrompt}
+                    className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-medium hover:bg-indigo-100 disabled:opacity-40"
+                  >
+                    {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
+                    <span>{copiedPrompt ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                </div>
+                <pre className="w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
+                  {compiledPrompt || 'Start typing your prompt to see the compiled preview...'}
+                </pre>
+              </div>
+            )}
           </div>
         )}
 
         {/* GUIDED MODE: Field by Field form */}
         {mode === 'guided' && (
           <div className="space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div className="flex items-center gap-1 text-xs">
+                <button
+                  onClick={() => setShowGuidedPreview(false)}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    !showGuidedPreview
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Guided Builder
+                </button>
+                <button
+                  onClick={() => setShowGuidedPreview(true)}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    showGuidedPreview
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Eye size={12} />
+                  <span>Compiled Preview</span>
+                </button>
+              </div>
+              {showGuidedPreview && (
+                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
+                  <span>{compiledPrompt.length} chars · ~{compiledTokens} tokens</span>
+                  <button
+                    onClick={handleCopyPrompt}
+                    disabled={!compiledPrompt}
+                    className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-sans font-medium hover:bg-indigo-100 disabled:opacity-40"
+                  >
+                    {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
+                    <span>{copiedPrompt ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showGuidedPreview ? (
+              <pre className="w-full min-h-[260px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
+                {compiledPrompt || 'Fill in the guided fields to see the compiled preview...'}
+              </pre>
+            ) : (
+              <>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Role & Persona
@@ -605,6 +734,8 @@ export default function PromptEditor({
                 className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
               />
             </div>
+              </>
+            )}
           </div>
         )}
 

@@ -380,6 +380,32 @@ export function assemblePrompt(s = {}, values = {}) {
 }
 
 /**
+ * Compiles the complete, ready-to-paste prompt from either Guided Mode or Pro Mode,
+ * substituting {{variable}} placeholders with live values (preserving empty {{variable}})
+ * and including attached document blocks and any multi-step chain definitions.
+ */
+export function compileFinalPrompt(state = {}, values = {}) {
+  const resolvedValues = values && Object.keys(values).length > 0
+    ? values
+    : (state.variableValues || {});
+
+  const base = assemblePrompt(state, resolvedValues);
+
+  let chainText = '';
+  if (Array.isArray(state.chainSteps) && state.chainSteps.length > 0) {
+    const steps = state.chainSteps
+      .filter((step) => step.prompt && step.prompt.trim())
+      .map((step, i) => `<step index="${i + 1}" name="${step.name || `Step ${i + 1}`}">\n${step.prompt}\n</step>`)
+      .join('\n\n');
+    if (steps) {
+      chainText = `\n\n[WORKFLOW CHAIN]\n${renderVariables(steps, resolvedValues)}`;
+    }
+  }
+
+  return `${base}${chainText}`.trim();
+}
+
+/**
  * Builds enhancement prompt for AI auto-optimizer.
  */
 export function buildEnhanceQuery(s) {

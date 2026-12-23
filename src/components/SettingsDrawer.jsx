@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
   Sliders,
@@ -10,6 +11,8 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { MODEL_PRICING } from '../lib/promptUtils';
+
+const DRAWER_SPRING = { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 };
 
 export default function SettingsDrawer({
   isOpen,
@@ -25,8 +28,6 @@ export default function SettingsDrawer({
 }) {
   const [activeTab, setActiveTab] = useState('models'); // 'models' | 'byok' | 'schema'
   const [showKey, setShowKey] = useState({ gemini: false, openai: false, anthropic: false });
-
-  if (!isOpen) return null;
 
   // Schema builder helpers
   const schemaObj = typeof jsonSchema === 'object' && jsonSchema !== null ? jsonSchema : { type: 'OBJECT', properties: {}, required: [] };
@@ -88,8 +89,26 @@ export default function SettingsDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs">
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 h-full shadow-2xl flex flex-col border-l border-slate-200 dark:border-slate-800 animate-in slide-in-from-right duration-200">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="settings-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-md"
+        >
+          <motion.div
+            key="settings-panel"
+            initial={{ x: '100%', opacity: 0.8 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: '100%', opacity: 0.8 }}
+            transition={DRAWER_SPRING}
+            onClick={(e) => e.stopPropagation()}
+            className="studio-chrome w-full max-w-md h-full shadow-2xl flex flex-col border-l"
+          >
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -498,7 +517,9 @@ export default function SettingsDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

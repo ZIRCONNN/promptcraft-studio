@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Play,
   Save,
@@ -6,8 +7,6 @@ import {
   Share2,
   FileText,
   Code,
-  ShieldCheck,
-  ShieldAlert,
   AlertTriangle,
   Plus,
   Trash2,
@@ -16,14 +15,119 @@ import {
   Copy,
   Check,
   Eye,
+  Eraser,
+  Maximize2,
+  Minimize2,
+  Upload,
+  Sparkles,
+  Command,
+  MoreHorizontal,
 } from 'lucide-react';
 import { detectVariables, lintPromptGuardrails, compileFinalPrompt, estimateTokens } from '../lib/promptUtils';
+
+const EDITOR_SPRING = { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 };
+
+/**
+ * Animated SVG radial progress ring for the prompt quality/security score.
+ */
+function ScoreRing({ score = 0, passed = true }) {
+  const radius = 6.5;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, score));
+  const strokeDashoffset = circumference - (clamped / 100) * circumference;
+  const strokeColor = passed ? '#10b981' : '#f59e0b';
+
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" className="-rotate-90 shrink-0" aria-hidden="true">
+      <circle
+        cx="9"
+        cy="9"
+        r={radius}
+        fill="none"
+        stroke="currentColor"
+        strokeOpacity="0.18"
+        strokeWidth="2.2"
+      />
+      <motion.circle
+        cx="9"
+        cy="9"
+        r={radius}
+        fill="none"
+        stroke={strokeColor}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        initial={false}
+        animate={{ strokeDashoffset, stroke: strokeColor }}
+        transition={EDITOR_SPRING}
+      />
+    </svg>
+  );
+}
+
+/**
+ * Renders compiled prompt text with clickable {{variable}} pills for two-way sync.
+ */
+function CompiledPreviewContent({ text, activeVar, onSelectVar }) {
+  if (!text) {
+    return 'Start typing your prompt to see the compiled preview...';
+  }
+  const parts = text.split(/(\{\{[a-zA-Z0-9_-]+\}\})/g);
+  return parts.map((part, i) => {
+    const match = part.match(/^\{\{([a-zA-Z0-9_-]+)\}\}$/);
+    if (!match) return <React.Fragment key={i}>{part}</React.Fragment>;
+    const varName = match[1];
+    return (
+      <button
+        key={`${varName}-${i}`}
+        type="button"
+        data-active={activeVar === varName ? 'true' : 'false'}
+        onClick={() => onSelectVar && onSelectVar(varName)}
+        title={`Jump to {{${varName}}} input`}
+        className="preview-var-pill"
+      >
+        {part}
+      </button>
+    );
+  });
+}
+
+/**
+ * Auto-growing textarea that fits multi-line content without clipping top lines,
+ * while preserving manual vertical drag resizing via CSS `resize: vertical`.
+ */
+function AutoGrowTextarea({ value, className = '', minRows = 2, ...rest }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // Measure natural content height so top lines are never clipped
+    el.style.height = 'auto';
+    const maxPx = Math.max(220, Math.round(window.innerHeight * 0.55));
+    const nextHeight = Math.min(el.scrollHeight + 2, maxPx);
+    el.style.height = `${nextHeight}px`;
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      value={value}
+      rows={minRows}
+      className={`auto-grow-textarea ${className}`}
+      {...rest}
+    />
+  );
+}
 
 export default function PromptEditor({
   promptState,
   onChange,
   onRun,
   onSave,
+  onClear,
+  isSavedPrompt = false,
+  onDeleteSaved,
   onCritique,
   onShare,
   isGenerating,
@@ -31,11 +135,56 @@ export default function PromptEditor({
   onModeToggle,
   variableValues,
   onVariableChange,
+  isMaximized = false,
+  onToggleMaximize,
+  onOpenPalette,
+  onLoadStarter,
 }) {
   const [editorTab, setEditorTab] = useState('system'); // 'system' | 'user' | 'fewshot' | 'chain' | 'preview'
   const [showGuidedPreview, setShowGuidedPreview] = useState(false);
   const [showVariableDrawer, setShowVariableDrawer] = useState(true);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [activeVar, setActiveVar] = useState(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
+  const varInputRefs = useRef({});
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [moreMenuOpen]);
+
+  const focusVariableInput = useCallback((varName) => {
+    setActiveVar(varName);
+    setShowVariableDrawer(true);
+    requestAnimationFrame(() => {
+      const input = varInputRefs.current[varName];
+      if (input) {
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        input.focus();
+      }
+    });
+  }, []);
+
+  const isBlankDraft = useMemo(() => {
+    return !(
+      promptState.systemPrompt?.trim() ||
+      promptState.userPrompt?.trim() ||
+      promptState.role?.trim() ||
+      promptState.goal?.trim() ||
+      promptState.context?.trim() ||
+      promptState.constraints?.trim() ||
+      promptState.tone?.trim()
+    );
+  }, [promptState]);
 
   const compiledPrompt = useMemo(
     () => compileFinalPrompt(promptState, variableValues),
@@ -130,8 +279,26 @@ export default function PromptEditor({
     processFiles(e.target.files);
   };
 
+  const handleDragEnter = (e) => {
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    if (e.dataTransfer?.types?.includes('Files')) {
+      setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
   const handleDrop = (e) => {
     e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
     if (e.dataTransfer?.files) {
       processFiles(e.dataTransfer.files);
     }
@@ -211,157 +378,238 @@ export default function PromptEditor({
   };
 
   return (
-    <div className="flex flex-col flex-1 h-full min-w-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800">
-      {/* Editor Header / Action Bar */}
-      <div className="editor-header flex items-center justify-between gap-3 flex-wrap px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="editor-pane-root relative flex flex-col flex-1 h-full min-w-0 studio-canvas border-r border-[var(--border-subtle)]"
+    >
+      {/* Glassmorphic Drag-and-Drop Overlay */}
+      <AnimatePresence>
+        {isDragOver && (
+          <motion.div
+            key="dropzone"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.14 }}
+            className="dropzone-overlay"
+          >
+            <div className="w-12 h-12 rounded-2xl studio-elevated border flex items-center justify-center">
+              <Upload size={22} className="text-[#7c6cf0]" />
+            </div>
+            <p className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              Drop context file to attach
+            </p>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Supports .txt, .md, .csv, .json, code files, and images
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Minimal Editor Header: Title + Mode Switcher + Secondary / More Menu */}
+      <div className="editor-header studio-chrome flex items-center justify-between gap-2 px-3 py-2 border-b relative z-20">
         {/* Left Side: Title Container */}
-        <div className="editor-title-container flex items-center min-w-0 flex-1 sm:flex-[1_1_200px]">
+        <div className="editor-title-container flex items-center min-w-0 flex-1">
           <input
             type="text"
             value={promptState.title || ''}
             onChange={(e) => onChange({ ...promptState, title: e.target.value })}
-            placeholder="Prompt Title..."
+            placeholder="Untitled Prompt"
             className="editor-title-input w-full text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-none focus:outline-hidden focus:ring-0 truncate overflow-hidden text-ellipsis whitespace-nowrap"
           />
         </div>
 
-        {/* Right Side: Controls Container */}
-        <div className="editor-controls-container flex items-center gap-2 flex-wrap shrink-0">
-          {/* Quality & Security Score Badge */}
-          <span
-            className={`text-[11px] font-mono px-2 py-0.5 rounded-full flex items-center gap-1 border shrink-0 ${
-              linterResult.passed
-                ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800'
-                : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800'
-            }`}
-            title="Guardrail Quality & Security Score"
-          >
-            {linterResult.passed ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
-            Score: {linterResult.score}/100
-          </span>
-
+        {/* Right Side: Minimal Controls */}
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* Mode switch */}
           <button
             onClick={onModeToggle}
-            className="text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors shrink-0"
+            className="text-xs px-2.5 py-1 rounded-md border border-[var(--border-subtle)] studio-surface text-slate-700 dark:text-zinc-200 hover:border-[var(--border-strong)] font-medium transition-colors shrink-0 whitespace-nowrap"
           >
-            {mode === 'pro' ? 'Pro IDE Mode' : 'Guided Mode'}
+            {mode === 'pro' ? 'Pro Mode' : 'Guided'}
           </button>
 
-          {/* Critique & Upgrade */}
+          {/* Inline secondary actions (icon-only 440–640px, tucked into ⋯ menu < 440px) */}
           <button
             onClick={onCritique}
             disabled={isGenerating}
-            title="AI Prompt Diagnostic & Auto-Optimizer"
-            className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 font-medium transition-colors shrink-0"
+            title="Critique & Upgrade (AI Prompt Optimizer)"
+            aria-label="Critique and Upgrade"
+            className="pane-secondary-inline flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-purple-500/25 bg-purple-500/10 text-purple-700 dark:text-purple-300 hover:bg-purple-500/20 font-medium transition-colors shrink-0"
           >
             <Wand2 size={13} />
-            <span className="hidden sm:inline">Critique & Upgrade</span>
-            <span className="sm:hidden">Critique</span>
+            <span className="pane-btn-label">Critique</span>
           </button>
 
-          {/* Share Link */}
           <button
             onClick={onShare}
             title="Generate Shareable URL State Link"
             aria-label="Share Prompt State"
-            className="p-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+            className="pane-secondary-inline p-1.5 rounded-md text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition-colors shrink-0"
           >
-            <Share2 size={15} />
+            <Share2 size={14} />
           </button>
 
-          {/* Save Snapshot */}
           <button
             onClick={onSave}
             title="Save Snapshot to Library (Cmd/Ctrl + S)"
             aria-label="Save Snapshot to Library"
-            className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors shrink-0"
+            className="pane-secondary-inline flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-[var(--border-subtle)] studio-surface text-slate-700 dark:text-zinc-200 hover:border-[var(--border-strong)] font-medium transition-colors shrink-0"
           >
             <Save size={13} />
-            <span className="hidden sm:inline">Save</span>
+            <span className="pane-btn-label">Save</span>
           </button>
 
-          {/* Copy Prompt (Primary Action) */}
-          <button
-            onClick={handleCopyPrompt}
-            disabled={!compiledPrompt}
-            title="Copy Compiled Prompt (Cmd/Ctrl + Shift + C)"
-            aria-label="Copy Compiled Prompt"
-            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-all active:scale-95 disabled:opacity-50 shrink-0"
-          >
-            {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copiedPrompt ? 'Copied!' : 'Copy Prompt'}</span>
-          </button>
+          {onClear && (
+            <button
+              type="button"
+              onClick={onClear}
+              title="Clear all active prompt fields"
+              aria-label="Clear prompt"
+              className="pane-secondary-inline flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-[var(--border-subtle)] bg-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-200/60 dark:hover:bg-zinc-800 font-medium transition-colors shrink-0"
+            >
+              <Eraser size={13} />
+              <span className="pane-btn-label">Clear</span>
+            </button>
+          )}
 
-          {/* Test Run (Secondary Action) */}
-          <button
-            onClick={onRun}
-            disabled={isGenerating}
-            title="Test Run Prompt via API (Cmd/Ctrl + Enter)"
-            aria-label="Test Run Prompt"
-            className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-50 shrink-0"
-          >
-            <Play size={13} className={isGenerating ? 'animate-pulse text-indigo-500' : 'text-indigo-500'} />
-            <span>{isGenerating ? 'Streaming...' : 'Test Run'}</span>
-          </button>
+          {isSavedPrompt && onDeleteSaved && (
+            <button
+              type="button"
+              onClick={onDeleteSaved}
+              title="Delete this saved prompt from Library"
+              aria-label="Delete saved prompt"
+              className="pane-secondary-inline flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 font-medium transition-colors shrink-0"
+            >
+              <Trash2 size={13} />
+              <span className="pane-btn-label">Delete</span>
+            </button>
+          )}
+
+          {/* ⋯ More Overflow Menu (shown below 440px pane width) */}
+          <div ref={moreMenuRef} className="relative pane-more-trigger">
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              title="More actions"
+              aria-label="More prompt actions"
+              aria-expanded={moreMenuOpen}
+              className="p-1.5 rounded-md border border-[var(--border-subtle)] studio-surface text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white transition-colors"
+            >
+              <MoreHorizontal size={14} />
+            </button>
+            <AnimatePresence>
+              {moreMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                  transition={{ duration: 0.12 }}
+                  className="pane-more-menu studio-elevated absolute right-0 top-full mt-1.5 w-44 rounded-lg border py-1 text-xs"
+                >
+                  <button
+                    type="button"
+                    disabled={isGenerating}
+                    onClick={() => { setMoreMenuOpen(false); onCritique(); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-purple-600 dark:text-purple-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                  >
+                    <Wand2 size={13} />
+                    <span>Critique & Upgrade</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMoreMenuOpen(false); onShare(); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                  >
+                    <Share2 size={13} />
+                    <span>Share Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setMoreMenuOpen(false); onSave(); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                  >
+                    <Save size={13} />
+                    <span>Save Snapshot</span>
+                  </button>
+                  {onClear && (
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); onClear(); }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800"
+                    >
+                      <Eraser size={13} />
+                      <span>Clear Prompt</span>
+                    </button>
+                  )}
+                  {isSavedPrompt && onDeleteSaved && (
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); onDeleteSaved(); }}
+                      className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                    >
+                      <Trash2 size={13} />
+                      <span>Delete Saved</span>
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Maximize / Restore Editor Pane */}
+          {onToggleMaximize && (
+            <button
+              type="button"
+              onClick={onToggleMaximize}
+              title={isMaximized ? 'Restore Split Layout' : 'Maximize Prompt Editor'}
+              aria-label={isMaximized ? 'Restore Split Layout' : 'Maximize Prompt Editor'}
+              className="hidden md:inline-flex p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition-colors shrink-0"
+            >
+              {isMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          )}
         </div>
       </div>
 
-      {/* PRO MODE: Tab Navigation */}
+      {/* PRO MODE: Tab Navigation with gliding layoutId underline */}
       {mode === 'pro' && (
-        <div className="flex items-center justify-between px-3 border-b border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-900/30 text-xs">
-          <div className="flex gap-1">
-            <button
-              onClick={() => setEditorTab('system')}
-              className={`py-2 px-3 border-b-2 font-medium transition-all ${
-                editorTab === 'system'
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              System Prompt
-            </button>
-            <button
-              onClick={() => setEditorTab('user')}
-              className={`py-2 px-3 border-b-2 font-medium transition-all ${
-                editorTab === 'user'
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              User Request / Context
-            </button>
-            <button
-              onClick={() => setEditorTab('fewshot')}
-              className={`py-2 px-3 border-b-2 font-medium transition-all ${
-                editorTab === 'fewshot'
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Few-Shot ({(promptState.fewShotExamples || []).length})
-            </button>
-            <button
-              onClick={() => setEditorTab('chain')}
-              className={`py-2 px-3 border-b-2 font-medium transition-all ${
-                editorTab === 'chain'
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Chaining ({(promptState.chainSteps || []).length})
-            </button>
-            <button
-              onClick={() => setEditorTab('preview')}
-              className={`py-2 px-3 border-b-2 font-medium transition-all flex items-center gap-1 ${
-                editorTab === 'preview'
-                  ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-slate-950'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Eye size={12} />
-              <span>Compiled Preview</span>
-            </button>
+        <div className="flex items-center justify-between gap-2 px-3 border-b border-[var(--border-subtle)] studio-surface text-xs overflow-x-auto">
+          <div className="flex gap-1 shrink-0">
+            {[
+              { id: 'system', label: 'System Prompt' },
+              { id: 'user', label: 'User Request / Context' },
+              { id: 'fewshot', label: `Few-Shot (${(promptState.fewShotExamples || []).length})` },
+              { id: 'chain', label: `Chaining (${(promptState.chainSteps || []).length})` },
+              { id: 'preview', label: 'Compiled Preview', icon: Eye },
+            ].map((tab) => {
+              const active = editorTab === tab.id;
+              const TabIcon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setEditorTab(tab.id)}
+                  className={`relative py-2 px-3 font-medium transition-colors flex items-center gap-1 whitespace-nowrap ${
+                    active
+                      ? 'text-[#6366f1] dark:text-[#a5b4fc]'
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {TabIcon && <TabIcon size={12} />}
+                  <span>{tab.label}</span>
+                  {active && (
+                    <motion.span
+                      layoutId="editor-pro-underline"
+                      transition={EDITOR_SPRING}
+                      className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full bg-[#6366f1] dark:bg-[#7c6cf0]"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex items-center gap-2">
@@ -380,12 +628,39 @@ export default function PromptEditor({
         </div>
       )}
 
-      {/* Editor Content Body */}
+      {/* Editor Content Body (extra bottom padding so last variable input is never clipped) */}
       <div
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={handleDrop}
-        className="flex-1 flex flex-col min-h-0 overflow-y-auto p-3 space-y-3"
+        className="flex-1 flex flex-col min-h-0 overflow-y-auto p-3 pb-12 space-y-3"
+        style={{ paddingBottom: '3rem' }}
       >
+        {/* Minimal empty-state quick-action bar when cleared */}
+        {isBlankDraft && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg studio-surface border text-[11px] text-slate-500 dark:text-zinc-400">
+            <span>Blank workspace — start typing below or pick a quick action.</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onLoadStarter && (
+                <button
+                  type="button"
+                  onClick={onLoadStarter}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[#7c6cf0]/60 text-slate-700 dark:text-zinc-200 transition-colors"
+                >
+                  <Sparkles size={11} className="text-[#7c6cf0]" />
+                  <span>Load starter</span>
+                </button>
+              )}
+              {onOpenPalette && (
+                <button
+                  type="button"
+                  onClick={onOpenPalette}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--border-subtle)] hover:border-[#7c6cf0]/60 text-slate-700 dark:text-zinc-200 transition-colors"
+                >
+                  <Command size={11} />
+                  <span>⌘K Commands</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {/* GUARDRAIL WARNINGS ACCORDION / BANNER */}
         {linterResult.issues.length > 0 && (
           <div className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs space-y-2">
@@ -449,11 +724,12 @@ export default function PromptEditor({
                   <span>System instructions define persona, tone, guardrails, and boundaries.</span>
                   <span>Supports &lt;instructions&gt; XML tags</span>
                 </div>
-                <textarea
+                <AutoGrowTextarea
                   value={promptState.systemPrompt || ''}
                   onChange={(e) => onChange({ ...promptState, systemPrompt: e.target.value })}
+                  minRows={8}
                   placeholder={`<instructions>\nYou are an elite software architect and security auditor.\nAnalyze code for vulnerabilities, edge case errors, and async performance.\nDo not assume missing context; verify from first principles.\n</instructions>`}
-                  className="w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500 resize-none leading-relaxed"
+                  className="w-full min-h-[180px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden leading-relaxed"
                 />
               </div>
             )}
@@ -465,11 +741,12 @@ export default function PromptEditor({
                   <span>User request and context. Use {"{{variable_name}}"} for dynamic inputs.</span>
                   <span>Supports &lt;context&gt; tags</span>
                 </div>
-                <textarea
+                <AutoGrowTextarea
                   value={promptState.userPrompt || ''}
                   onChange={(e) => onChange({ ...promptState, userPrompt: e.target.value })}
+                  minRows={8}
                   placeholder={`<context>\nUser Query: {{user_query}}\nTarget Language: {{language}}\n</context>\n\n<task>\nRefactor and optimize the above code snippet with line-by-line justification.\n</task>`}
-                  className="w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500 resize-none leading-relaxed"
+                  className="w-full min-h-[180px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden leading-relaxed"
                 />
               </div>
             )}
@@ -516,19 +793,19 @@ export default function PromptEditor({
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 font-mono">
                           <div>
                             <label className="text-[10px] text-slate-500 uppercase font-sans">Input Example</label>
-                            <textarea
+                            <AutoGrowTextarea
                               value={ex.input || ''}
                               onChange={(e) => updateFewShot(idx, 'input', e.target.value)}
-                              rows={3}
+                              minRows={3}
                               className="w-full text-xs p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-hidden"
                             />
                           </div>
                           <div>
                             <label className="text-[10px] text-slate-500 uppercase font-sans">Expected Output</label>
-                            <textarea
+                            <AutoGrowTextarea
                               value={ex.output || ''}
                               onChange={(e) => updateFewShot(idx, 'output', e.target.value)}
-                              rows={3}
+                              minRows={3}
                               className="w-full text-xs p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-hidden"
                             />
                           </div>
@@ -582,10 +859,10 @@ export default function PromptEditor({
                             <Trash2 size={13} />
                           </button>
                         </div>
-                        <textarea
+                        <AutoGrowTextarea
                           value={step.prompt || ''}
                           onChange={(e) => updateChainStep(idx, 'prompt', e.target.value)}
-                          rows={3}
+                          minRows={3}
                           placeholder={`Step prompt instructions... e.g. "Review {{step_${idx}_output}} for bugs"`}
                           className="w-full font-mono text-xs p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-hidden"
                         />
@@ -614,8 +891,15 @@ export default function PromptEditor({
                     <span>{copiedPrompt ? 'Copied!' : 'Copy'}</span>
                   </button>
                 </div>
-                <pre className="w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
-                  {compiledPrompt || 'Start typing your prompt to see the compiled preview...'}
+                <pre
+                  key={`${compiledPrompt.length}-${activeVar || ''}`}
+                  className="preview-flash w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-[var(--border-subtle)] studio-surface text-slate-900 dark:text-zinc-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"
+                >
+                  <CompiledPreviewContent
+                    text={compiledPrompt}
+                    activeVar={activeVar}
+                    onSelectVar={focusVariableInput}
+                  />
                 </pre>
               </div>
             )}
@@ -625,29 +909,36 @@ export default function PromptEditor({
         {/* GUIDED MODE: Field by Field form */}
         {mode === 'guided' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
               <div className="flex items-center gap-1 text-xs">
-                <button
-                  onClick={() => setShowGuidedPreview(false)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                    !showGuidedPreview
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  Guided Builder
-                </button>
-                <button
-                  onClick={() => setShowGuidedPreview(true)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
-                    showGuidedPreview
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Eye size={12} />
-                  <span>Compiled Preview</span>
-                </button>
+                {[
+                  { id: false, label: 'Guided Builder' },
+                  { id: true, label: 'Compiled Preview', icon: Eye },
+                ].map((tab) => {
+                  const active = showGuidedPreview === tab.id;
+                  const TabIcon = tab.icon;
+                  return (
+                    <button
+                      key={String(tab.id)}
+                      onClick={() => setShowGuidedPreview(tab.id)}
+                      className={`relative flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                        active
+                          ? 'text-[#6366f1] dark:text-[#a5b4fc]'
+                          : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="editor-guided-pill"
+                          transition={EDITOR_SPRING}
+                          className="absolute inset-0 rounded-md bg-indigo-500/12 border border-indigo-500/25"
+                        />
+                      )}
+                      {TabIcon && <TabIcon size={12} className="relative z-10" />}
+                      <span className="relative z-10">{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
               {showGuidedPreview && (
                 <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
@@ -665,8 +956,15 @@ export default function PromptEditor({
             </div>
 
             {showGuidedPreview ? (
-              <pre className="w-full min-h-[260px] font-mono text-xs p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text">
-                {compiledPrompt || 'Fill in the guided fields to see the compiled preview...'}
+              <pre
+                key={`${compiledPrompt.length}-${activeVar || ''}`}
+                className="preview-flash w-full min-h-[260px] font-mono text-xs p-3 rounded-lg border border-[var(--border-subtle)] studio-surface text-slate-900 dark:text-zinc-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"
+              >
+                <CompiledPreviewContent
+                  text={compiledPrompt}
+                  activeVar={activeVar}
+                  onSelectVar={focusVariableInput}
+                />
               </pre>
             ) : (
               <>
@@ -687,12 +985,12 @@ export default function PromptEditor({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Goal & Objective
               </label>
-              <textarea
+              <AutoGrowTextarea
                 value={promptState.goal || ''}
                 onChange={(e) => onChange({ ...promptState, goal: e.target.value })}
-                rows={3}
+                minRows={3}
                 placeholder="What must the AI accomplish? Use {{variables}} for user inputs."
-                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden leading-relaxed"
               />
             </div>
 
@@ -700,12 +998,12 @@ export default function PromptEditor({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Context & Background
               </label>
-              <textarea
+              <AutoGrowTextarea
                 value={promptState.context || ''}
                 onChange={(e) => onChange({ ...promptState, context: e.target.value })}
-                rows={2}
+                minRows={3}
                 placeholder="Technical environment, data schema, or business constraints..."
-                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden leading-relaxed"
               />
             </div>
 
@@ -713,12 +1011,12 @@ export default function PromptEditor({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Constraints & Negative Instructions
               </label>
-              <textarea
+              <AutoGrowTextarea
                 value={promptState.constraints || ''}
                 onChange={(e) => onChange({ ...promptState, constraints: e.target.value })}
-                rows={2}
+                minRows={3}
                 placeholder="e.g. Do not use external libraries. Output only standard markdown."
-                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
+                className="w-full text-xs p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden leading-relaxed"
               />
             </div>
 
@@ -755,26 +1053,132 @@ export default function PromptEditor({
               </button>
             </div>
 
-            {showVariableDrawer && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                {detectedVars.map((v) => (
-                  <div key={v} className="space-y-0.5">
-                    <label className="text-[10px] font-mono text-indigo-800 dark:text-indigo-300 font-medium">
-                      {"{{" + v + "}}"}
-                    </label>
-                    <input
-                      type="text"
-                      value={variableValues[v] || ''}
-                      onChange={(e) => onVariableChange(v, e.target.value)}
-                      placeholder={`Value for ${v}...`}
-                      className="w-full text-xs px-2.5 py-1.5 rounded border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
-                    />
+            <AnimatePresence initial={false}>
+              {showVariableDrawer && (
+                <motion.div
+                  key="var-drawer"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={EDITOR_SPRING}
+                  style={{ overflow: 'hidden' }}
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 pb-0.5">
+                    {detectedVars.map((v) => (
+                      <div key={v} className="space-y-0.5">
+                        <label
+                          className={`text-[10px] font-mono font-medium transition-colors ${
+                            activeVar === v
+                              ? 'text-[#6366f1] dark:text-[#a5b4fc]'
+                              : 'text-indigo-800 dark:text-indigo-300'
+                          }`}
+                        >
+                          {"{{" + v + "}}"}
+                        </label>
+                        <input
+                          ref={(el) => {
+                            varInputRefs.current[v] = el;
+                          }}
+                          type="text"
+                          value={variableValues[v] || ''}
+                          onChange={(e) => onVariableChange(v, e.target.value)}
+                          onFocus={() => setActiveVar(v)}
+                          onBlur={() => setActiveVar((prev) => (prev === v ? null : prev))}
+                          onMouseEnter={() => setActiveVar(v)}
+                          onMouseLeave={() => setActiveVar((prev) => (prev === v ? null : prev))}
+                          placeholder={`Value for ${v}...`}
+                          className={`w-full text-xs px-2.5 py-1.5 rounded border bg-white dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 focus:outline-hidden transition-all ${
+                            activeVar === v
+                              ? 'border-[#7c6cf0] ring-1 ring-[#7c6cf0]/40'
+                              : 'border-indigo-200 dark:border-indigo-800/80'
+                          }`}
+                        />
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         )}
+      </div>
+
+      {/* Sleek Frosted-Glass Bottom Action Dock */}
+      <div className="editor-bottom-dock sticky bottom-0 z-20 flex items-center justify-between gap-2 flex-wrap px-3 py-2 shrink-0">
+        {/* Left: Score Ring + Live Token Readout */}
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`tabular-nums text-[11px] font-mono px-2 py-0.5 rounded-full flex items-center gap-1.5 border shrink-0 transition-colors duration-300 ${
+              linterResult.passed
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
+                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25'
+            }`}
+            title="Guardrail Quality & Security Score"
+          >
+            <ScoreRing score={linterResult.score} passed={linterResult.passed} />
+            <span>{linterResult.score}/100</span>
+          </span>
+          <span className="tabular-nums text-[11px] font-mono text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+            ~{compiledTokens} tok
+            <span className="pane-btn-label"> · {compiledPrompt.length} chars</span>
+          </span>
+        </div>
+
+        {/* Right: Primary Copy Prompt + Secondary Test Run */}
+        <div className="flex items-center gap-2 shrink-0">
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={handleCopyPrompt}
+            disabled={!compiledPrompt}
+            title="Copy Compiled Prompt (Cmd/Ctrl + Shift + C)"
+            aria-label="Copy Compiled Prompt"
+            className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-md text-white shadow-xs transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap ${
+              copiedPrompt
+                ? 'copied-pulse bg-emerald-600 hover:bg-emerald-600'
+                : 'bg-[#6366f1] hover:bg-[#5558e6] dark:bg-[#7c6cf0] dark:hover:bg-[#6d5ce7]'
+            }`}
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              {copiedPrompt ? (
+                <motion.span
+                  key="copied"
+                  initial={{ opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -3 }}
+                  transition={{ duration: 0.12 }}
+                  className="flex items-center gap-1.5"
+                >
+                  <Check size={13} />
+                  <span>Copied!</span>
+                </motion.span>
+              ) : (
+                <motion.span
+                  key="copy"
+                  initial={{ opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -3 }}
+                  transition={{ duration: 0.12 }}
+                  className="flex items-center gap-1.5"
+                >
+                  <Copy size={13} />
+                  <span>Copy Prompt</span>
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </motion.button>
+
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={onRun}
+            disabled={isGenerating}
+            title="Test Run Prompt via API (Cmd/Ctrl + Enter)"
+            aria-label="Test Run Prompt"
+            className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-md border border-[var(--border-subtle)] studio-surface text-slate-700 dark:text-zinc-200 hover:border-[var(--border-strong)] transition-colors disabled:opacity-50 shrink-0 whitespace-nowrap"
+          >
+            <Play size={13} className={isGenerating ? 'animate-pulse text-[#7c6cf0]' : 'text-[#7c6cf0]'} />
+            <span>{isGenerating ? 'Streaming...' : 'Test Run'}</span>
+          </motion.button>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Search,
   Play,
@@ -12,6 +13,8 @@ import {
   Sliders,
   Sparkles,
 } from 'lucide-react';
+
+const PALETTE_SPRING = { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 };
 
 export default function CommandPalette({
   isOpen,
@@ -150,11 +153,27 @@ export default function CommandPalette({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 backdrop-blur-xs p-4">
-      <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col animate-in fade-in-0 zoom-in-95 duration-150">
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="palette-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          onClick={onClose}
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/50 backdrop-blur-md p-4"
+        >
+          <motion.div
+            key="palette-modal"
+            initial={{ opacity: 0, scale: 0.95, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -6 }}
+            transition={PALETTE_SPRING}
+            onClick={(e) => e.stopPropagation()}
+            className="studio-chrome w-full max-w-lg rounded-xl shadow-2xl border overflow-hidden flex flex-col"
+          >
         {/* Search Input */}
         <div className="flex items-center px-3.5 py-3 border-b border-slate-200 dark:border-slate-800">
           <Search size={16} className="text-slate-400 mr-2 shrink-0" />
@@ -167,7 +186,7 @@ export default function CommandPalette({
             placeholder="Type a command or search templates..."
             className="w-full text-sm bg-transparent border-none text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-hidden"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+          <kbd className="studio-kbd text-slate-500">
             ESC
           </kbd>
         </div>
@@ -205,7 +224,7 @@ export default function CommandPalette({
                     </div>
                   </div>
                   {item.shortcut && (
-                    <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                    <kbd className="studio-kbd text-slate-500 shrink-0">
                       {item.shortcut}
                     </kbd>
                   )}
@@ -214,7 +233,9 @@ export default function CommandPalette({
             })
           )}
         </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

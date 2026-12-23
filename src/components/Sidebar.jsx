@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
 import {
   Search,
   Bookmark,
@@ -8,12 +9,21 @@ import {
   RefreshCw,
   Clock,
   BookOpen,
+  PanelLeftClose,
 } from 'lucide-react';
 import {
   CATEGORIES,
   loadAllTemplates,
   searchTemplates,
 } from '../lib/templateLoader';
+
+const SIDEBAR_SPRING = { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 };
+
+function updateSpotlightCoords(e) {
+  const rect = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
+}
 
 export default function Sidebar({
   savedPrompts = [],
@@ -25,6 +35,7 @@ export default function Sidebar({
   onRestoreSnapshot,
   onClearHistory,
   isOpen,
+  onClose,
 }) {
   const [activeTab, setActiveTab] = useState('templates'); // 'templates' | 'saved' | 'history'
   const [searchQuery, setSearchQuery] = useState('');
@@ -68,60 +79,70 @@ export default function Sidebar({
 
   return (
     <aside
-      className={`flex flex-col border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 backdrop-blur-md transition-all duration-300 z-30 h-full ${
-        isOpen ? 'w-80 sm:w-88' : 'w-0 -translate-x-full hidden'
+      className={`studio-chrome flex flex-col border-r z-30 h-full w-full ${
+        isOpen ? '' : 'hidden'
       }`}
     >
       {/* Header & Tabs */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+      <div className="p-3 border-b border-[var(--border-subtle)] space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400 truncate">
             Studio Explorer
           </span>
-          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-            {activeTab === 'templates'
-              ? `${filteredTemplates.length} templates`
-              : activeTab === 'saved'
-              ? `${savedPrompts.length} saved`
-              : `${history.length} snapshots`}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="tabular-nums text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-zinc-800/80 text-slate-600 dark:text-zinc-300 border border-[var(--border-subtle)]">
+              {activeTab === 'templates'
+                ? `${filteredTemplates.length} templates`
+                : activeTab === 'saved'
+                ? `${savedPrompts.length} saved`
+                : `${history.length} snapshots`}
+            </span>
+            {onClose && (
+              <motion.button
+                whileTap={{ scale: 0.94 }}
+                type="button"
+                onClick={onClose}
+                className="hidden md:inline-flex p-1 rounded text-slate-400 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-zinc-800 transition-colors"
+                title="Collapse Studio Explorer"
+                aria-label="Collapse Studio Explorer"
+              >
+                <PanelLeftClose size={14} />
+              </motion.button>
+            )}
+          </div>
         </div>
 
-        {/* Tab Buttons */}
-        <div className="grid grid-cols-3 gap-1 bg-slate-200/80 dark:bg-slate-800/80 p-0.5 rounded-lg text-xs font-medium">
-          <button
-            onClick={() => setActiveTab('templates')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md transition-all ${
-              activeTab === 'templates'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <BookOpen size={13} />
-            <span>Packs</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('saved')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md transition-all ${
-              activeTab === 'saved'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Bookmark size={13} />
-            <span>Library</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md transition-all ${
-              activeTab === 'history'
-                ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <History size={13} />
-            <span>History</span>
-          </button>
+        {/* Tab Buttons with gliding layoutId active pill */}
+        <div className="grid grid-cols-3 gap-1 bg-slate-200/70 dark:bg-zinc-900/90 p-0.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)]">
+          {[
+            { id: 'templates', label: 'Packs', icon: BookOpen },
+            { id: 'saved', label: 'Library', icon: Bookmark },
+            { id: 'history', label: 'History', icon: History },
+          ].map((tab) => {
+            const TabIcon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md transition-colors ${
+                  isActive
+                    ? 'text-indigo-600 dark:text-indigo-300'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="sidebar-tab-pill"
+                    transition={SIDEBAR_SPRING}
+                    className="absolute inset-0 rounded-md bg-white dark:bg-[#1e1e26] shadow-xs border border-[var(--border-subtle)]"
+                  />
+                )}
+                <TabIcon size={13} className="relative z-10" />
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Search input */}
@@ -142,31 +163,50 @@ export default function Sidebar({
           />
         </div>
 
-        {/* Category Pills (for Templates tab) */}
+        {/* Category Pills (for Templates tab) with gliding layoutId */}
         {activeTab === 'templates' && (
           <div
             className="category-pills-bar flex gap-1 overflow-x-auto text-[11px]"
             style={{ scrollbarWidth: 'thin', paddingBottom: '4px' }}
           >
-            {CATEGORIES.slice(0, 8).map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-2 py-0.5 rounded-full shrink-0 transition-colors ${
-                  selectedCategory === cat
-                    ? 'bg-indigo-600 text-white font-medium'
-                    : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300 dark:hover:bg-slate-700'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
+            {CATEGORIES.slice(0, 8).map((cat) => {
+              const isSelected = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`relative px-2.5 py-0.5 rounded-full shrink-0 transition-colors ${
+                    isSelected
+                      ? 'text-white font-medium'
+                      : 'bg-slate-200/60 dark:bg-zinc-800/70 text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="sidebar-cat-pill"
+                      transition={SIDEBAR_SPRING}
+                      className="absolute inset-0 rounded-full bg-[#6366f1] dark:bg-[#7c6cf0]"
+                    />
+                  )}
+                  <span className="relative z-10">{cat}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
       {/* Main List Content */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1.5 scrollbar-thin">
+      <div className="flex-1 overflow-y-auto p-2 scrollbar-thin">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`${activeTab}-${selectedCategory}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.14 }}
+            className="space-y-1.5"
+          >
         {/* TEMPLATES TAB */}
         {activeTab === 'templates' && (
           <>
@@ -183,8 +223,9 @@ export default function Sidebar({
               filteredTemplates.map((tpl) => (
                 <div
                   key={tpl.id}
+                  onPointerMove={updateSpotlightCoords}
                   onClick={() => onSelectTemplate(tpl)}
-                  className="group p-2.5 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-700 bg-white/60 dark:bg-slate-900/60 hover:bg-white dark:hover:bg-slate-800/90 cursor-pointer transition-all shadow-2xs hover:shadow-xs"
+                  className="spotlight-card group p-2.5 rounded-lg cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-1.5 mb-1">
                     <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 line-clamp-1">
@@ -223,8 +264,9 @@ export default function Sidebar({
               filteredSaved.map((p) => (
                 <div
                   key={p.id}
+                  onPointerMove={updateSpotlightCoords}
                   onClick={() => onSelectSavedPrompt(p)}
-                  className="group p-2.5 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-slate-700 bg-white/60 dark:bg-slate-900/60 hover:bg-white dark:hover:bg-slate-800/90 cursor-pointer transition-all shadow-2xs"
+                  className="spotlight-card group p-2.5 rounded-lg cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-1.5 mb-1">
                     <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 line-clamp-1">
@@ -305,6 +347,8 @@ export default function Sidebar({
             )}
           </>
         )}
+          </motion.div>
+        </AnimatePresence>
       </div>
     </aside>
   );

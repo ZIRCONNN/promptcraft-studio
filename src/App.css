@@ -1,8 +1,180 @@
-/* Production IDE Styling for PromptCraft Studio */
+/* Production IDE Styling for PromptCraft Studio (Figma / Framer / Linear aesthetic) */
 
 :root {
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 160ms;
+  --dur-med: 260ms;
+  --dur-slow: 420ms;
+
+  /* Crisp Light Mode Tokens */
+  --bg-canvas: #f5f5f7;
+  --bg-panel: rgba(255, 255, 255, 0.86);
+  --bg-surface: rgba(244, 244, 248, 0.82);
+  --bg-elevated: #ffffff;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --accent: #6366f1;
+  --accent-bright: #7c6cf0;
+  --dot-color: rgba(15, 23, 42, 0.055);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dark {
+  /* Neutral Obsidian Dark Mode Tokens */
+  --bg-canvas: #09090b;
+  --bg-panel: rgba(17, 17, 21, 0.88);
+  --bg-surface: rgba(24, 24, 30, 0.72);
+  --bg-elevated: #1e1e26;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent: #7c6cf0;
+  --accent-bright: #8b7cf6;
+  --dot-color: rgba(255, 255, 255, 0.05);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+}
+
+/* Subtle Figma-style radial dot-grid workspace canvas */
+.studio-canvas {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Layered obsidian/light surface helpers */
+.studio-chrome {
+  background-color: var(--bg-panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-color: var(--border-subtle);
+  box-shadow: var(--sheen);
+}
+
+.studio-surface {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  box-shadow: var(--sheen);
+}
+
+.studio-elevated {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: var(--sheen);
+}
+
+/* Prevent numeric jitter in counters, prices, latencies, scores */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile monospace keyboard shortcut chips */
+kbd.studio-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--sheen), 0 1px 0 rgba(0, 0, 0, 0.12);
+}
+
+/* Card pointer-tracking spotlight sheen (zero re-renders via --mx / --my) */
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  box-shadow: var(--sheen);
+  transition: transform var(--dur-fast) var(--ease-spring),
+              border-color var(--dur-fast) ease,
+              box-shadow var(--dur-fast) ease,
+              background-color var(--dur-fast) ease;
+}
+
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+  background: radial-gradient(
+    220px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(124, 108, 240, 0.16),
+    transparent 65%
+  );
+}
+
+.spotlight-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-strong);
+}
+
+.spotlight-card:hover::before {
+  opacity: 1;
+}
+
+/* Two-way {{variable}} pill highlight inside Compiled Preview */
+.preview-var-pill {
+  display: inline-block;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: #a5b4fc;
+  background: rgba(124, 108, 240, 0.14);
+  border: 1px solid rgba(124, 108, 240, 0.32);
+  cursor: pointer;
+  transition: background var(--dur-fast) ease,
+              border-color var(--dur-fast) ease,
+              box-shadow var(--dur-fast) ease;
+}
+
+html:not(.dark) .preview-var-pill {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.1);
+  border-color: rgba(99, 102, 241, 0.28);
+}
+
+.preview-var-pill:hover,
+.preview-var-pill[data-active="true"] {
+  background: rgba(124, 108, 240, 0.28);
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 2px rgba(124, 108, 240, 0.25);
+}
+
+/* Subtle drag-and-drop file overlay */
+.dropzone-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 40;
+  border-radius: 12px;
+  border: 2px dashed var(--accent-bright);
+  background: rgba(9, 9, 11, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+html:not(.dark) .dropzone-overlay {
+  background: rgba(245, 245, 247, 0.84);
 }
 
 /* Ergonomic custom scrollbars */
@@ -238,6 +410,454 @@
 
   button, input, select, textarea {
     touch-action: manipulation;
+  }
+}
+
+/* Undo Toast */
+.prompt-toast {
+  position: fixed;
+  overflow: hidden;
+  animation: prompt-toast-in var(--dur-med) var(--ease-spring);
+}
+
+/* =====================================================================
+   Pane Container Queries & Overflow Control
+   ===================================================================== */
+.editor-pane-root {
+  container-type: inline-size;
+  container-name: editor-pane;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.output-pane-root {
+  container-type: inline-size;
+  container-name: output-pane;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.pane-more-trigger {
+  display: none;
+}
+
+@container editor-pane (max-width: 640px) {
+  .editor-pane-root .pane-btn-label {
+    display: none;
+  }
+}
+
+@container editor-pane (max-width: 440px) {
+  .editor-pane-root .pane-secondary-inline {
+    display: none;
+  }
+  .editor-pane-root .pane-more-trigger {
+    display: inline-flex;
+  }
+}
+
+@container output-pane (max-width: 640px) {
+  .output-pane-root .pane-btn-label {
+    display: none;
+  }
+}
+
+@container output-pane (max-width: 440px) {
+  .output-pane-root .pane-secondary-inline {
+    display: none;
+  }
+  .output-pane-root .pane-more-trigger {
+    display: inline-flex;
+  }
+}
+
+/* Sleek frosted-glass bottom action dock inside center pane */
+.editor-bottom-dock {
+  background-color: var(--bg-panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-top: 1px solid var(--border-subtle);
+  box-shadow: var(--sheen), 0 -4px 18px rgba(0, 0, 0, 0.08);
+}
+
+.dark .editor-bottom-dock {
+  box-shadow: var(--sheen), 0 -6px 24px rgba(0, 0, 0, 0.32);
+}
+
+/* Overflow More menu dropdown */
+.pane-more-menu {
+  z-index: 60;
+  pointer-events: auto;
+  box-shadow: var(--sheen), 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+.prompt-toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, #6366f1, #818cf8);
+  transform-origin: left center;
+  animation: toast-shrink 6s linear forwards;
+}
+
+@keyframes toast-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes prompt-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* =====================================================================
+   IDE Split Resizing & Zero-Lag Dragging
+   ===================================================================== */
+.ide-pane {
+  transition: width var(--dur-med) var(--ease-spring),
+              flex-basis var(--dur-med) var(--ease-spring),
+              opacity var(--dur-fast) ease;
+}
+
+.is-resizing,
+.is-resizing * {
+  user-select: none !important;
+  cursor: col-resize !important;
+}
+
+.is-resizing .ide-pane,
+.is-resizing .ide-pane * {
+  transition: none !important;
+}
+
+.split-handle {
+  position: relative;
+  width: 6px;
+  margin: 0 -3px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.split-handle::before {
+  content: "";
+  width: 2px;
+  height: 100%;
+  border-radius: 9999px;
+  background: transparent;
+  transition: background var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.split-handle:hover::before,
+.split-handle[data-dragging="true"]::before {
+  background: #6366f1;
+  box-shadow: 0 0 10px rgba(99, 102, 241, 0.7);
+}
+
+/* =====================================================================
+   Auto-Grow & Adjustable Editor Textareas
+   ===================================================================== */
+.auto-grow-textarea {
+  resize: vertical;
+  overflow-y: auto;
+  max-height: 55vh;
+  scrollbar-width: thin;
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+
+.auto-grow-textarea:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16);
+}
+
+.dark .auto-grow-textarea:focus {
+  border-color: #818cf8;
+  box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.22);
+}
+
+.auto-grow-textarea::-webkit-resizer {
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    rgba(148, 163, 184, 0.45) 45%,
+    rgba(148, 163, 184, 0.45) 55%,
+    transparent 55%,
+    transparent 70%,
+    rgba(148, 163, 184, 0.65) 70%,
+    rgba(148, 163, 184, 0.65) 80%,
+    transparent 80%
+  );
+}
+
+.dark .auto-grow-textarea::-webkit-resizer {
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    rgba(100, 116, 139, 0.55) 45%,
+    rgba(100, 116, 139, 0.55) 55%,
+    transparent 55%,
+    transparent 70%,
+    rgba(129, 140, 248, 0.5) 70%,
+    rgba(129, 140, 248, 0.5) 80%,
+    transparent 80%
+  );
+}
+
+/* =====================================================================
+   Animatic Pure-CSS Motion Choreography
+   ===================================================================== */
+@keyframes pane-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pane-enter-1 {
+  animation: pane-enter var(--dur-slow) var(--ease-spring) both;
+}
+
+.pane-enter-2 {
+  animation: pane-enter var(--dur-slow) var(--ease-spring) 60ms both;
+}
+
+.pane-enter-3 {
+  animation: pane-enter var(--dur-slow) var(--ease-spring) 120ms both;
+}
+
+@keyframes list-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.anim-list-enter {
+  animation: list-fade-in var(--dur-med) var(--ease-spring) both;
+}
+
+@keyframes backdrop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.backdrop-fade-in {
+  animation: backdrop-fade-in var(--dur-fast) ease both;
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0.6;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.drawer-slide-in {
+  animation: drawer-slide-in var(--dur-med) var(--ease-spring) both;
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-pop-in {
+  animation: modal-pop-in var(--dur-med) var(--ease-spring) both;
+}
+
+/* Smooth CSS grid accordion for Live Dynamic Variables */
+.collapsible-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-med) var(--ease-spring),
+              opacity var(--dur-fast) ease;
+}
+
+.collapsible-grid.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.collapsible-grid-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Card hover lift & subtle glow */
+.ide-card {
+  transition: transform var(--dur-fast) var(--ease-spring),
+              border-color var(--dur-fast) ease,
+              box-shadow var(--dur-fast) ease,
+              background-color var(--dur-fast) ease;
+}
+
+.ide-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+.dark .ide-card:hover {
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.14);
+}
+
+/* Crisp button press feedback */
+button:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+/* Copy Prompt -> Copied! pulse */
+@keyframes copied-pulse {
+  0% {
+    transform: scale(0.96);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.copied-pulse {
+  animation: copied-pulse var(--dur-med) var(--ease-spring);
+}
+
+/* Score badge animated pill transition */
+@keyframes score-pop {
+  0% {
+    transform: scale(0.92);
+  }
+  60% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.score-badge-anim {
+  transition: background-color var(--dur-med) ease,
+              color var(--dur-med) ease,
+              border-color var(--dur-med) ease;
+  animation: score-pop var(--dur-med) var(--ease-spring);
+}
+
+/* Execution Console streaming scan shimmer along header bottom border */
+.stream-shimmer-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.stream-shimmer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, #6366f1, #38bdf8, transparent);
+  animation: stream-scan 1.35s var(--ease-spring) infinite;
+}
+
+@keyframes stream-scan {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+/* Subtle highlight fade when Compiled Preview updates */
+@keyframes preview-flash {
+  0% {
+    border-color: rgba(99, 102, 241, 0.75);
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.14);
+  }
+  100% {
+    border-color: rgba(148, 163, 184, 0.25);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.preview-flash {
+  animation: preview-flash 520ms var(--ease-spring);
+}
+
+/* Accessibility: Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .pane-enter-1,
+  .pane-enter-2,
+  .pane-enter-3,
+  .anim-list-enter,
+  .backdrop-fade-in,
+  .drawer-slide-in,
+  .modal-pop-in,
+  .prompt-toast,
+  .prompt-toast-progress,
+  .copied-pulse,
+  .score-badge-anim,
+  .preview-flash,
+  .stream-shimmer-bar::after {
+    animation: none !important;
+  }
+
+  .ide-pane,
+  .ide-card,
+  .collapsible-grid,
+  .auto-grow-textarea,
+  .split-handle::before {
+    transition: none !important;
+  }
+
+  button:not(:disabled):active,
+  .ide-card:hover {
+    transform: none !important;
   }
 }
 

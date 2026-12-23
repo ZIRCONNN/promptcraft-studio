@@ -379,15 +379,270 @@ export function assemblePrompt(s = {}, values = {}) {
   return renderVariables(assembled, values);
 }
 
+export const PROMPT_DIALECTS = [
+  { id: 'standard', label: 'Standard', description: 'Balanced section headers for any LLM' },
+  { id: 'claude', label: 'Claude XML', description: 'Structured XML tags with isolated inputs' },
+  { id: 'gpt', label: 'GPT Markdown', description: 'Clean Markdown headings & imperative style' },
+  { id: 'gemini', label: 'Gemini Blocks', description: 'Context-first ### delimiter blocks' },
+  { id: 'compact', label: 'Compact', description: 'Minimal tokens without redundant labels' },
+];
+
+/**
+ * Extracts normalized, variable-substituted prompt parts for dialect formatting
+ * and per-section token budget analysis.
+ */
+function extractPromptParts(state = {}, values = {}) {
+  const s = state || {};
+  const v = values || {};
+
+  const examples = Array.isArray(s.fewShotExamples)
+    ? s.fewShotExamples
+        .filter((ex) => ex && (ex.input || ex.output))
+        .map((ex, i) => ({
+          index: i + 1,
+          input: renderVariables(ex.input || '', v).trim(),
+          output: renderVariables(ex.output || '', v).trim(),
+        }))
+    : [];
+
+  const documents = Array.isArray(s.attachments)
+    ? s.attachments
+        .filter((att) => att && att.type === 'text' && att.content)
+        .map((att) => ({
+          name: att.name || 'document.txt',
+          content: String(att.content).trim(),
+        }))
+    : [];
+
+  const chainSteps = Array.isArray(s.chainSteps)
+    ? s.chainSteps
+        .filter((step) => step && step.prompt && step.prompt.trim())
+        .map((step, i) => ({
+          index: i + 1,
+          name: step.name || `Step ${i + 1}`,
+          prompt: renderVariables(step.prompt, v).trim(),
+        }))
+    : [];
+
+  const schemaRaw =
+    s.jsonSchema && typeof s.jsonSchema === 'string'
+      ? s.jsonSchema.trim()
+      : s.jsonSchema && Object.keys(s.jsonSchema).length > 0
+      ? JSON.stringify(s.jsonSchema, null, 2)
+      : '';
+
+  return {
+    role: renderVariables(s.role || '', v).trim(),
+    system: renderVariables(s.systemPrompt || '', v).trim(),
+    instructions: renderVariables(s.userPrompt || s.goal || '', v).trim(),
+    context: renderVariables(s.context || '', v).trim(),
+    constraints: renderVariables(s.constraints || '', v).trim(),
+    tone: renderVariables(s.tone || '', v).trim(),
+    outputFormat: schemaRaw,
+    examples,
+    documents,
+    chainSteps,
+  };
+}
+
+/**
+ * Formats extracted prompt parts into one of 5 offline LLM dialects.
+ */
+export function formatPromptDialect(parts = {}, dialect = 'standard') {
+  const {
+    role = '',
+    system = '',
+    instructions = '',
+    context = '',
+    constraints = '',
+    tone = '',
+    outputFormat = '',
+    examples = [],
+    documents = [],
+    chainSteps = [],
+  } = parts;
+
+  const docsXml = documents
+    .map((d) => `<document name="${d.name}">\n${d.content}\n</document>`)
+    .join('\n\n');
+
+  const docsMd = documents
+    .map((d) => `#### ${d.name}\n\`\`\`\n${d.content}\n\`\`\``)
+    .join('\n\n');
+
+  const examplesXml = examples
+    .map((ex) => `<example id="${ex.index}">\n<input>\n${ex.input}\n</input>\n<output>\n${ex.output}\n</output>\n</example>`)
+    .join('\n\n');
+
+  const examplesMd = examples
+    .map((ex) => `**Example ${ex.index}**\n- Input: ${ex.input}\n- Output: ${ex.output}`)
+    .join('\n\n');
+
+  const chainBlock = chainSteps
+    .map((st) => `<step index="${st.index}" name="${st.name}">\n${st.prompt}\n</step>`)
+    .join('\n\n');
+
+  const effectiveRole = role || '';
+  const effectiveSystem = system || '';
+  const effectiveConstraints = [constraints, tone ? `Tone: ${tone}.` : ''].filter(Boolean).join('\n');
+
+  if (dialect === 'claude') {
+    const blocks = [];
+    if (effectiveRole) blocks.push(`<role>\n${effectiveRole}\n</role>`);
+    if (effectiveSystem) blocks.push(`<system>\n${effectiveSystem}\n</system>`);
+    if (docsXml) blocks.push(`<documents>\n${docsXml}\n</documents>`);
+    if (context) blocks.push(`<context>\n${context}\n</context>`);
+    if (instructions) blocks.push(`<instructions>\n${instructions}\n</instructions>`);
+    if (effectiveConstraints) blocks.push(`<constraints>\n${effectiveConstraints}\n</constraints>`);
+    if (examplesXml) blocks.push(`<examples>\n${examplesXml}\n</examples>`);
+    if (outputFormat) blocks.push(`<output_format>\n${outputFormat}\n</output_format>`);
+    if (chainBlock) blocks.push(`<workflow_chain>\n${chainBlock}\n</workflow_chain>`);
+    return blocks.join('\n\n').trim();
+  }
+
+  if (dialect === 'gpt') {
+    const blocks = [];
+    const roleBody = [effectiveRole, effectiveSystem].filter(Boolean).join('\n\n');
+    if (roleBody) blocks.push(`## Role\n${roleBody}`);
+    const ctxBody = [context, docsMd].filter(Boolean).join('\n\n');
+    if (ctxBody) blocks.push(`## Context\n${ctxBody}`);
+    if (instructions) blocks.push(`## Instructions\n${instructions}`);
+    if (effectiveConstraints) blocks.push(`## Constraints\n${effectiveConstraints}`);
+    if (examplesMd) blocks.push(`## Examples\n${examplesMd}`);
+    if (outputFormat) blocks.push(`## Output Format\n\`\`\`json\n${outputFormat}\n\`\`\``);
+    if (chainSteps.length) {
+      blocks.push(
+        `## Workflow Steps\n${chainSteps.map((st) => `${st.index}. **${st.name}:** ${st.prompt}`).join('\n')}`
+      );
+    }
+    return blocks.join('\n\n').trim();
+  }
+
+  if (dialect === 'gemini') {
+    const blocks = [];
+    const contextFirst = [
+      effectiveRole ? `Role: ${effectiveRole}` : '',
+      effectiveSystem,
+      docsXml,
+      context,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    if (contextFirst) blocks.push(`### CONTEXT\n${contextFirst}`);
+    if (instructions) blocks.push(`### TASK\n${instructions}`);
+    if (examplesXml) blocks.push(`### EXAMPLES\n${examplesXml}`);
+    if (effectiveConstraints) blocks.push(`### CONSTRAINTS\n${effectiveConstraints}`);
+    if (outputFormat) blocks.push(`### OUTPUT FORMAT\n${outputFormat}`);
+    if (chainSteps.length) {
+      blocks.push(
+        `### WORKFLOW\n${chainSteps.map((st) => `Step ${st.index} (${st.name}): ${st.prompt}`).join('\n')}`
+      );
+    }
+    return blocks.join('\n\n').trim();
+  }
+
+  if (dialect === 'compact') {
+    const lines = [
+      effectiveRole ? `Role: ${effectiveRole}` : '',
+      effectiveSystem,
+      documents.map((d) => `[${d.name}] ${d.content}`).join('\n'),
+      context,
+      instructions,
+      effectiveConstraints,
+      examples.map((ex) => `Ex${ex.index}: ${ex.input} => ${ex.output}`).join('\n'),
+      outputFormat ? `Schema: ${outputFormat.replace(/\s+/g, ' ')}` : '',
+      chainSteps.map((st) => `S${st.index}(${st.name}): ${st.prompt}`).join('\n'),
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .replace(/\n{2,}/g, '\n')
+      .replace(/[ \t]+$/gm, '')
+      .trim();
+    return lines;
+  }
+
+  // Fallback for direct standard calls with raw parts object
+  const blocks = [];
+  if (effectiveSystem) blocks.push(`[SYSTEM / INSTRUCTIONS]\n${effectiveSystem}`);
+  else if (effectiveRole) blocks.push(`[ROLE / PERSONA]\nAct as ${effectiveRole}.`);
+  if (instructions) blocks.push(`[USER REQUEST / TASK]\n${instructions}`);
+  if (docsXml || context) {
+    const ctx = [docsXml ? `[ATTACHED CONTEXT]\n${docsXml}` : '', context ? `[CONTEXT & BACKGROUND]\n${context}` : '']
+      .filter(Boolean)
+      .join('\n\n');
+    blocks.push(ctx);
+  }
+  if (constraints) blocks.push(`[CONSTRAINTS & FORMATTING]\n${constraints}`);
+  if (tone) blocks.push(`[TONE & STYLE]\nAdopt a ${tone} tone.`);
+  if (examplesXml) blocks.push(`[FEW-SHOT EXAMPLES]\n${examplesXml}`);
+  if (outputFormat) blocks.push(`<output_json_schema>\n${outputFormat}\n</output_json_schema>`);
+  if (chainBlock) blocks.push(`[WORKFLOW CHAIN]\n${chainBlock}`);
+  return blocks.join('\n\n').trim();
+}
+
+/**
+ * Calculates per-section token estimates and budget percentages for the stacked token bar.
+ */
+export function estimateTokenBreakdown(stateOrParts = {}, values = {}) {
+  const isAlreadyParts =
+    stateOrParts &&
+    typeof stateOrParts === 'object' &&
+    Array.isArray(stateOrParts.examples) &&
+    Array.isArray(stateOrParts.documents);
+
+  const parts = isAlreadyParts ? stateOrParts : extractPromptParts(stateOrParts, values);
+
+  const rawSections = [
+    { key: 'system', label: 'System', text: [parts.role, parts.system].filter(Boolean).join('\n') },
+    { key: 'instructions', label: 'Instructions', text: parts.instructions || '' },
+    { key: 'context', label: 'Context', text: parts.context || '' },
+    {
+      key: 'constraints',
+      label: 'Constraints',
+      text: [parts.constraints, parts.tone, parts.outputFormat].filter(Boolean).join('\n'),
+    },
+    {
+      key: 'examples',
+      label: 'Examples',
+      text: (parts.examples || []).map((ex) => `${ex.input}\n${ex.output}`).join('\n'),
+    },
+    {
+      key: 'attachments',
+      label: 'Attachments',
+      text: (parts.documents || []).map((d) => `${d.name}\n${d.content}`).join('\n'),
+    },
+  ];
+
+  const counted = rawSections.map((sec) => ({
+    key: sec.key,
+    label: sec.label,
+    tokens: sec.text && sec.text.trim() ? estimateTokens(sec.text) : 0,
+  }));
+
+  const total = counted.reduce((sum, s) => sum + s.tokens, 0);
+  const sections = counted.map((s) => ({
+    ...s,
+    pct: total > 0 ? Math.round((s.tokens / total) * 100) : 0,
+  }));
+
+  return { total, sections };
+}
+
 /**
  * Compiles the complete, ready-to-paste prompt from either Guided Mode or Pro Mode,
- * substituting {{variable}} placeholders with live values (preserving empty {{variable}})
- * and including attached document blocks and any multi-step chain definitions.
+ * substituting {{variable}} placeholders with live values (preserving empty {{variable}}),
+ * including attached document blocks and any multi-step chain definitions,
+ * and formatting into the selected offline dialect (defaults to "standard").
  */
-export function compileFinalPrompt(state = {}, values = {}) {
+export function compileFinalPrompt(state = {}, values = {}, dialect = 'standard') {
   const resolvedValues = values && Object.keys(values).length > 0
     ? values
     : (state.variableValues || {});
+
+  if (dialect && dialect !== 'standard') {
+    const parts = extractPromptParts(state, resolvedValues);
+    return formatPromptDialect(parts, dialect);
+  }
 
   const base = assemblePrompt(state, resolvedValues);
 

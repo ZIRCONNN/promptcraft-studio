@@ -493,6 +493,59 @@ html:not(.dark) .dropzone-overlay {
   box-shadow: var(--sheen), 0 12px 32px rgba(0, 0, 0, 0.24);
 }
 
+/* =====================================================================
+   Offline Dialect Selector & Stacked Token Weight Breakdown
+   ===================================================================== */
+.dialect-select {
+  appearance: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: inherit;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 6px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.dialect-select:hover,
+.dialect-select:focus {
+  outline: none;
+  border-color: var(--accent-bright);
+}
+
+.token-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  gap: 1px;
+}
+
+.token-seg {
+  height: 100%;
+  transition: width var(--dur-med) var(--ease-spring);
+}
+
+.token-seg-system { background: #7c6cf0; }
+.token-seg-instructions { background: #38bdf8; }
+.token-seg-context { background: #34d399; }
+.token-seg-constraints { background: #fbbf24; }
+.token-seg-examples { background: #f472b6; }
+.token-seg-attachments { background: #94a3b8; }
+
+.token-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
 .prompt-toast-progress {
   position: absolute;
   left: 0;

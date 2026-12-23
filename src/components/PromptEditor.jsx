@@ -23,7 +23,68 @@ import {
   Command,
   MoreHorizontal,
 } from 'lucide-react';
-import { detectVariables, lintPromptGuardrails, compileFinalPrompt, estimateTokens } from '../lib/promptUtils';
+import {
+  detectVariables,
+  lintPromptGuardrails,
+  compileFinalPrompt,
+  estimateTokens,
+  estimateTokenBreakdown,
+  PROMPT_DIALECTS,
+} from '../lib/promptUtils';
+
+const DIALECT_STORAGE_KEY = 'promptcraft_dialect';
+
+function readStoredDialect() {
+  try {
+    const saved = localStorage.getItem(DIALECT_STORAGE_KEY);
+    if (saved && PROMPT_DIALECTS.some((d) => d.id === saved)) return saved;
+  } catch {
+    // storage blocked
+  }
+  return 'standard';
+}
+
+/**
+ * Slim horizontal stacked progress bar + tabular legend showing token budget per section.
+ */
+function TokenBreakdownBar({ breakdown }) {
+  const nonZero = (breakdown?.sections || []).filter((s) => s.tokens > 0);
+  if (!nonZero.length || !breakdown.total) return null;
+
+  return (
+    <div className="space-y-1.5 p-2 rounded-lg border border-[var(--border-subtle)] studio-surface">
+      <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-zinc-400">
+        <span className="font-semibold uppercase tracking-wider">Token Weight Breakdown</span>
+        <span className="tabular-nums font-mono">~{breakdown.total} tok total</span>
+      </div>
+      <div className="token-bar" role="img" aria-label="Prompt token weight breakdown by section">
+        {nonZero.map((seg) => (
+          <div
+            key={seg.key}
+            className={`token-seg token-seg-${seg.key}`}
+            style={{ width: `${Math.max(seg.pct, 2)}%` }}
+            title={`${seg.label}: ~${seg.tokens} tok (${seg.pct}%)`}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono tabular-nums text-slate-600 dark:text-zinc-300">
+        {nonZero.map((seg) => (
+          <span
+            key={seg.key}
+            className="inline-flex items-center gap-1"
+            title={`${seg.label}: ~${seg.tokens} tok (${seg.pct}%)`}
+          >
+            <span className={`token-dot token-seg-${seg.key}`} aria-hidden="true" />
+            <span>{seg.label}</span>
+            <span className="text-slate-400 dark:text-zinc-500">
+              {seg.tokens} ({seg.pct}%)
+            </span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const EDITOR_SPRING = { type: 'spring', stiffness: 420, damping: 32, mass: 0.8 };
 
@@ -144,7 +205,16 @@ export default function PromptEditor({
   const [showGuidedPreview, setShowGuidedPreview] = useState(false);
   const [showVariableDrawer, setShowVariableDrawer] = useState(true);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [dialect, setDialect] = useState(readStoredDialect);
   const [activeVar, setActiveVar] = useState(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(DIALECT_STORAGE_KEY, dialect);
+    } catch {
+      // storage blocked
+    }
+  }, [dialect]);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -187,13 +257,18 @@ export default function PromptEditor({
   }, [promptState]);
 
   const compiledPrompt = useMemo(
-    () => compileFinalPrompt(promptState, variableValues),
-    [promptState, variableValues]
+    () => compileFinalPrompt(promptState, variableValues, dialect),
+    [promptState, variableValues, dialect]
   );
 
   const compiledTokens = useMemo(
     () => estimateTokens(compiledPrompt),
     [compiledPrompt]
+  );
+
+  const tokenBreakdown = useMemo(
+    () => estimateTokenBreakdown(promptState, variableValues),
+    [promptState, variableValues]
   );
 
   const handleCopyPrompt = useCallback(async () => {
@@ -875,24 +950,37 @@ export default function PromptEditor({
             {/* COMPILED PREVIEW TAB */}
             {editorTab === 'preview' && (
               <div className="flex-1 flex flex-col min-h-0 space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <div className="flex items-center gap-3">
-                    <span>Ready-to-paste compiled prompt (variables substituted)</span>
-                    <span className="font-mono text-slate-600 dark:text-slate-400">
+                <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      value={dialect}
+                      onChange={(e) => setDialect(e.target.value)}
+                      aria-label="Target prompt dialect"
+                      title="Convert compiled prompt offline to target model dialect"
+                      className="dialect-select text-slate-700 dark:text-zinc-200"
+                    >
+                      {PROMPT_DIALECTS.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="tabular-nums font-mono text-slate-600 dark:text-zinc-400">
                       {compiledPrompt.length} chars · ~{compiledTokens} tokens
                     </span>
                   </div>
                   <button
                     onClick={handleCopyPrompt}
                     disabled={!compiledPrompt}
-                    className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-medium hover:bg-indigo-100 disabled:opacity-40"
+                    className="flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-indigo-500/12 text-[#6366f1] dark:text-[#a5b4fc] font-medium hover:bg-indigo-500/20 disabled:opacity-40"
                   >
                     {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedPrompt ? 'Copied!' : 'Copy'}</span>
                   </button>
                 </div>
+                <TokenBreakdownBar breakdown={tokenBreakdown} />
                 <pre
-                  key={`${compiledPrompt.length}-${activeVar || ''}`}
+                  key={`${dialect}-${compiledPrompt.length}-${activeVar || ''}`}
                   className="preview-flash w-full flex-1 min-h-[220px] font-mono text-xs p-3 rounded-lg border border-[var(--border-subtle)] studio-surface text-slate-900 dark:text-zinc-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"
                 >
                   <CompiledPreviewContent
@@ -941,12 +1029,25 @@ export default function PromptEditor({
                 })}
               </div>
               {showGuidedPreview && (
-                <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500">
-                  <span>{compiledPrompt.length} chars · ~{compiledTokens} tokens</span>
+                <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono text-slate-500">
+                  <select
+                    value={dialect}
+                    onChange={(e) => setDialect(e.target.value)}
+                    aria-label="Target prompt dialect"
+                    title="Convert compiled prompt offline to target model dialect"
+                    className="dialect-select font-sans text-slate-700 dark:text-zinc-200"
+                  >
+                    {PROMPT_DIALECTS.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="tabular-nums">{compiledPrompt.length} chars · ~{compiledTokens} tokens</span>
                   <button
                     onClick={handleCopyPrompt}
                     disabled={!compiledPrompt}
-                    className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-sans font-medium hover:bg-indigo-100 disabled:opacity-40"
+                    className="flex items-center gap-1 text-xs px-2 py-0.5 rounded bg-indigo-500/12 text-[#6366f1] dark:text-[#a5b4fc] font-sans font-medium hover:bg-indigo-500/20 disabled:opacity-40"
                   >
                     {copiedPrompt ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedPrompt ? 'Copied!' : 'Copy'}</span>
@@ -956,16 +1057,19 @@ export default function PromptEditor({
             </div>
 
             {showGuidedPreview ? (
-              <pre
-                key={`${compiledPrompt.length}-${activeVar || ''}`}
-                className="preview-flash w-full min-h-[260px] font-mono text-xs p-3 rounded-lg border border-[var(--border-subtle)] studio-surface text-slate-900 dark:text-zinc-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"
-              >
-                <CompiledPreviewContent
-                  text={compiledPrompt}
-                  activeVar={activeVar}
-                  onSelectVar={focusVariableInput}
-                />
-              </pre>
+              <div className="space-y-2">
+                <TokenBreakdownBar breakdown={tokenBreakdown} />
+                <pre
+                  key={`${dialect}-${compiledPrompt.length}-${activeVar || ''}`}
+                  className="preview-flash w-full min-h-[260px] font-mono text-xs p-3 rounded-lg border border-[var(--border-subtle)] studio-surface text-slate-900 dark:text-zinc-100 overflow-y-auto whitespace-pre-wrap leading-relaxed select-text"
+                >
+                  <CompiledPreviewContent
+                    text={compiledPrompt}
+                    activeVar={activeVar}
+                    onSelectVar={focusVariableInput}
+                  />
+                </pre>
+              </div>
             ) : (
               <>
             <div>
@@ -1124,8 +1228,22 @@ export default function PromptEditor({
           </span>
         </div>
 
-        {/* Right: Primary Copy Prompt + Secondary Test Run */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Dialect Selector + Primary Copy Prompt + Secondary Test Run */}
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+          <select
+            value={dialect}
+            onChange={(e) => setDialect(e.target.value)}
+            aria-label="Output prompt dialect"
+            title="Choose offline format dialect for Copy Prompt"
+            className="dialect-select text-slate-700 dark:text-zinc-200"
+          >
+            {PROMPT_DIALECTS.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+
           <motion.button
             whileTap={{ scale: 0.96 }}
             onClick={handleCopyPrompt}

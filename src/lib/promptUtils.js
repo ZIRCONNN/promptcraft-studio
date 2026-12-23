@@ -22,6 +22,22 @@ export const MODEL_PRICING = {
   'claude-3-5-haiku': { name: 'Claude 3.5 Haiku', provider: 'anthropic', inputPer1M: 0.80, outputPer1M: 4.00 },
 };
 
+const escapeXmlAttr = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+const parseFiniteClamped = (value, fallback, min, max) => {
+  if (typeof value === 'boolean' || value === null || value === '') return fallback;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+};
+
+const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+
 /**
  * Maps template display target tags (e.g. "ChatGPT", "Claude", "Gemini", "Midjourney")
  * to actual working model identifiers, taking into account user's saved BYOK keys.
@@ -42,7 +58,7 @@ export function mapTemplateModel(templateTag, currentModel, byokKeys = {}) {
   if (tag === 'Midjourney') {
     return currentModel || 'gemini-3.8-flash';
   }
-  return MODEL_PRICING[tag] ? tag : currentModel || 'gemini-3.8-flash';
+  return Object.hasOwn(MODEL_PRICING, tag) ? tag : currentModel || 'gemini-3.8-flash';
 }
 
 const LIMITS = {
@@ -87,10 +103,8 @@ export function renderVariables(text, values = {}) {
  */
 export function estimateTokens(text) {
   if (typeof text !== 'string' || !text.trim()) return 0;
-  // Count words and code punctuation
   const words = text.trim().split(/\s+/).length;
   const chars = text.length;
-  // Blend char-based and word-based heuristics
   const charTokens = chars / 3.8;
   const wordTokens = words * 1.33;
   return Math.max(1, Math.round((charTokens + wordTokens) / 2));
@@ -101,7 +115,9 @@ export function estimateTokens(text) {
  */
 export function calculateCost(modelName, inputTokens = 0, outputTokens = 0) {
   const cleanModel = typeof modelName === 'string' ? modelName.replace(/^models\//, '') : '';
-  const pricing = MODEL_PRICING[cleanModel] || MODEL_PRICING['gemini-3.8-flash'];
+  const pricing = Object.hasOwn(MODEL_PRICING, cleanModel)
+    ? MODEL_PRICING[cleanModel]
+    : MODEL_PRICING['gemini-3.8-flash'];
   const inputCost = (inputTokens / 1_000_000) * pricing.inputPer1M;
   const outputCost = (outputTokens / 1_000_000) * pricing.outputPer1M;
   const total = inputCost + outputCost;
@@ -115,11 +131,6 @@ export function calculateCost(modelName, inputTokens = 0, outputTokens = 0) {
 
 /**
  * Comprehensive pre-flight security and quality linter.
- * Flags:
- * 1. Lack of structural delimiters (<context>, <instructions>, <constraints>).
- * 2. Missing negative constraints ("do not", "avoid", "never", "refrain").
- * 3. Missing explicit output format specifications.
- * 4. High-risk prompt injection: raw {{variable}} directly adjacent to instructions without XML wrapping.
  */
 export function lintPromptGuardrails(promptState = {}) {
   const issues = [];
@@ -131,7 +142,6 @@ export function lintPromptGuardrails(promptState = {}) {
   const constraintsText = promptState.constraints || '';
   const combined = `${systemText}\n${userText}\n${contextText}\n${constraintsText}`;
 
-  // 1. Check XML structural delimiters
   const hasXmlTags = /<([a-zA-Z0-9_-]+)>[\s\S]*?<\/\1>/.test(combined);
   if (!hasXmlTags && combined.length > 100) {
     issues.push({
@@ -145,7 +155,6 @@ export function lintPromptGuardrails(promptState = {}) {
     suggestions.push('Wrap instructions in <instructions> and input data in <context> tags.');
   }
 
-  // 2. Check Negative Constraints
   const hasNegativeConstraints = /\b(do not|don't|avoid|never|refrain|exclude|omit|should not)\b/i.test(constraintsText || combined);
   if (!hasNegativeConstraints && combined.length > 80) {
     issues.push({
@@ -159,7 +168,6 @@ export function lintPromptGuardrails(promptState = {}) {
     suggestions.push('Add a negative constraint like "Do not assume missing parameters" or "Avoid conversational preamble".');
   }
 
-  // 3. Check Output Format Specification
   const hasOutputSpec = /\b(json|markdown|table|bullet points|schema|format:|output:|yaml|csv)\b/i.test(constraintsText || combined);
   if (!hasOutputSpec && combined.length > 80) {
     issues.push({
@@ -173,10 +181,8 @@ export function lintPromptGuardrails(promptState = {}) {
     suggestions.push('Specify expected output format (e.g. "Respond in valid JSON matching schema" or "Use structured Markdown headers").');
   }
 
-  // 4. Prompt Injection Risk: Raw user variables placed without boundary delimiters
   const variables = detectVariables(combined);
   for (const v of variables) {
-    // If variable is outside any XML tags and appears right after instruction words
     const injectionRisk = new RegExp(`(instructions?|system|act as|rule)[:\\s]+.*\\{\\{${v}\\}\\}`, 'i').test(combined);
     if (injectionRisk && !hasXmlTags) {
       issues.push({
@@ -192,7 +198,6 @@ export function lintPromptGuardrails(promptState = {}) {
     }
   }
 
-  // Calculate Quality & Security Score (100 base)
   let score = 100;
   for (const issue of issues) {
     if (issue.severity === 'danger') score -= 25;
@@ -304,7 +309,7 @@ export function readTheme() {
   try {
     return localStorage.getItem('promptcraft_theme') === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark'; // Default to sleek dark IDE mode
+    return 'dark';
   }
 }
 
@@ -317,7 +322,6 @@ export function assemblePrompt(s = {}, values = {}) {
     return renderVariables(out, values);
   }
 
-  // Few-shot representation
   let fewShotText = '';
   if (Array.isArray(s.fewShotExamples) && s.fewShotExamples.length > 0) {
     fewShotText = s.fewShotExamples
@@ -329,18 +333,16 @@ export function assemblePrompt(s = {}, values = {}) {
       .join('\n\n');
   }
 
-  // Schema representation
   let schemaText = '';
   if (s.jsonSchema && Object.keys(s.jsonSchema).length > 0) {
     schemaText = `\n\n<output_json_schema>\n${typeof s.jsonSchema === 'string' ? s.jsonSchema : JSON.stringify(s.jsonSchema, null, 2)}\n</output_json_schema>`;
   }
 
-  // File attachments
   let attachmentsText = '';
   if (Array.isArray(s.attachments) && s.attachments.length > 0) {
     attachmentsText = s.attachments
       .filter((att) => att.type === 'text')
-      .map((att) => `<document name="${att.name}">\n${att.content}\n</document>`)
+      .map((att) => `<document name="${escapeXmlAttr(att.name)}">\n${att.content}\n</document>`)
       .join('\n\n');
   }
 
@@ -348,7 +350,6 @@ export function assemblePrompt(s = {}, values = {}) {
     ? '<system_instructions>\nYou are an expert assistant. Follow instructions with meticulous care.\n</system_instructions>\n\n'
     : '';
 
-  // Pro mode system / user prompt separation or guided builder fields
   const systemPart = s.systemPrompt
     ? `[SYSTEM / INSTRUCTIONS]\n${s.systemPrompt}\n\n`
     : (s.role ? `[ROLE / PERSONA]\nAct as ${s.role}.\n\n` : '');
@@ -463,7 +464,7 @@ export function formatPromptDialect(parts = {}, dialect = 'standard') {
   } = parts;
 
   const docsXml = documents
-    .map((d) => `<document name="${d.name}">\n${d.content}\n</document>`)
+    .map((d) => `<document name="${escapeXmlAttr(d.name)}">\n${d.content}\n</document>`)
     .join('\n\n');
 
   const docsMd = documents
@@ -479,7 +480,7 @@ export function formatPromptDialect(parts = {}, dialect = 'standard') {
     .join('\n\n');
 
   const chainBlock = chainSteps
-    .map((st) => `<step index="${st.index}" name="${st.name}">\n${st.prompt}\n</step>`)
+    .map((st) => `<step index="${st.index}" name="${escapeXmlAttr(st.name)}">\n${st.prompt}\n</step>`)
     .join('\n\n');
 
   const effectiveRole = role || '';
@@ -542,7 +543,7 @@ export function formatPromptDialect(parts = {}, dialect = 'standard') {
   }
 
   if (dialect === 'compact') {
-    const lines = [
+    return [
       effectiveRole ? `Role: ${effectiveRole}` : '',
       effectiveSystem,
       documents.map((d) => `[${d.name}] ${d.content}`).join('\n'),
@@ -558,10 +559,8 @@ export function formatPromptDialect(parts = {}, dialect = 'standard') {
       .replace(/\n{2,}/g, '\n')
       .replace(/[ \t]+$/gm, '')
       .trim();
-    return lines;
   }
 
-  // Fallback for direct standard calls with raw parts object
   const blocks = [];
   if (effectiveSystem) blocks.push(`[SYSTEM / INSTRUCTIONS]\n${effectiveSystem}`);
   else if (effectiveRole) blocks.push(`[ROLE / PERSONA]\nAct as ${effectiveRole}.`);
@@ -650,7 +649,7 @@ export function compileFinalPrompt(state = {}, values = {}, dialect = 'standard'
   if (Array.isArray(state.chainSteps) && state.chainSteps.length > 0) {
     const steps = state.chainSteps
       .filter((step) => step.prompt && step.prompt.trim())
-      .map((step, i) => `<step index="${i + 1}" name="${step.name || `Step ${i + 1}`}">\n${step.prompt}\n</step>`)
+      .map((step, i) => `<step index="${i + 1}" name="${escapeXmlAttr(step.name || `Step ${i + 1}`)}">\n${step.prompt}\n</step>`)
       .join('\n\n');
     if (steps) {
       chainText = `\n\n[WORKFLOW CHAIN]\n${renderVariables(steps, resolvedValues)}`;
@@ -694,7 +693,6 @@ export function packPromptStateToUrl(state = {}, values = {}) {
       values,
     };
     const jsonStr = JSON.stringify(payload);
-    // Base64 encode safely for URL
     const encoded = btoa(encodeURIComponent(jsonStr));
     return `#state=${encoded}`;
   } catch (err) {
@@ -703,16 +701,59 @@ export function packPromptStateToUrl(state = {}, values = {}) {
   }
 }
 
+const MAX_STATE_HASH_CHARS = 100_000;
+const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
- * Unpacks prompt state from a shareable URL hash.
+ * Unpacks and validates prompt state from a shareable URL hash.
  */
 export function unpackPromptStateFromUrl(hashString) {
   try {
-    if (!hashString || !hashString.includes('#state=')) return null;
-    const raw = hashString.split('#state=')[1];
-    if (!raw) return null;
+    if (typeof hashString !== 'string' || !hashString.includes('#state=')) return null;
+    const raw = hashString.split('#state=')[1]?.split('&')[0];
+    if (!raw || raw.length > MAX_STATE_HASH_CHARS) return null;
     const decoded = decodeURIComponent(atob(raw));
-    return JSON.parse(decoded);
+    const parsed = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+    const out = {};
+    if (typeof parsed.title === 'string') out.title = parsed.title.slice(0, 200);
+    if (typeof parsed.targetModel === 'string') out.targetModel = parsed.targetModel.slice(0, 120);
+    if (typeof parsed.systemPrompt === 'string') out.systemPrompt = parsed.systemPrompt.slice(0, 15_000);
+    if (typeof parsed.userPrompt === 'string') out.userPrompt = parsed.userPrompt.slice(0, 15_000);
+    if (typeof parsed.role === 'string') out.role = parsed.role.slice(0, LIMITS.role);
+    if (typeof parsed.goal === 'string') out.goal = parsed.goal.slice(0, LIMITS.goal);
+    if (typeof parsed.context === 'string') out.context = parsed.context.slice(0, LIMITS.context);
+    if (typeof parsed.constraints === 'string') out.constraints = parsed.constraints.slice(0, LIMITS.constraints);
+    if (typeof parsed.tone === 'string') out.tone = parsed.tone.slice(0, LIMITS.tone);
+    if (typeof parsed.temperature === 'number' && Number.isFinite(parsed.temperature)) {
+      out.temperature = Math.min(2, Math.max(0, parsed.temperature));
+    }
+    if (typeof parsed.topP === 'number' && Number.isFinite(parsed.topP)) {
+      out.topP = Math.min(1, Math.max(0, parsed.topP));
+    }
+    if (Array.isArray(parsed.fewShotExamples)) {
+      out.fewShotExamples = parsed.fewShotExamples.slice(0, 20);
+    }
+    if (
+      parsed.jsonSchema === null ||
+      typeof parsed.jsonSchema === 'string' ||
+      (typeof parsed.jsonSchema === 'object' && !Array.isArray(parsed.jsonSchema))
+    ) {
+      out.jsonSchema = parsed.jsonSchema;
+    }
+
+    const values = {};
+    if (parsed.values && typeof parsed.values === 'object' && !Array.isArray(parsed.values)) {
+      for (const [key, val] of Object.entries(parsed.values)) {
+        if (!BLOCKED_KEYS.has(key) && (typeof val === 'string' || typeof val === 'number')) {
+          values[key] = String(val).slice(0, 15_000);
+        }
+      }
+    }
+    out.values = values;
+
+    return out;
   } catch (err) {
     console.error('Failed to unpack state from URL:', err);
     return null;
@@ -720,37 +761,89 @@ export function unpackPromptStateFromUrl(hashString) {
 }
 
 /**
- * Generates ready-to-run SDK snippets in TypeScript, Python, and cURL.
+ * Generates safely escaped, ready-to-run SDK snippets in TypeScript, Python, and cURL.
  */
-export function generateCodeSnippets({ promptText, systemPrompt, targetModel = 'gemini-3.8-flash', temperature = 0.7, topP = 0.95, jsonSchema = null }) {
-  const isOpenAI = targetModel.includes('gpt');
+export function generateCodeSnippets({
+  promptText = '',
+  systemPrompt = '',
+  targetModel = 'gemini-3.8-flash',
+  temperature = 0.7,
+  topP = 0.95,
+  jsonSchema = null,
+}) {
+  const safePrompt = typeof promptText === 'string' ? promptText : '';
+  const safeSystem = typeof systemPrompt === 'string' ? systemPrompt : '';
+  const modelInput = typeof targetModel === 'string' ? targetModel.trim() : '';
+  const isOpenAI = modelInput.includes('gpt');
 
-  // cURL snippet
-  const curlSnippet = isOpenAI
-    ? `curl https://api.openai.com/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer $OPENAI_API_KEY" \\
-  -d '{
-    "model": "${targetModel}",
-    "temperature": ${temperature},
-    "top_p": ${topP},
-    "messages": [
-      ${systemPrompt ? `{"role": "system", "content": ${JSON.stringify(systemPrompt)}},` : ''}
-      {"role": "user", "content": ${JSON.stringify(promptText)}}
-    ]${jsonSchema ? `,\n    "response_format": {"type": "json_object"}` : ''}
-  }'`
-    : `curl "https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=$GEMINI_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "contents": [{"role": "user", "parts": [{"text": ${JSON.stringify(promptText)}}]}],
-    ${systemPrompt ? `"systemInstruction": {"parts": [{"text": ${JSON.stringify(systemPrompt)}}]},` : ''}
-    "generationConfig": {
-      "temperature": ${temperature},
-      "topP": ${topP}${jsonSchema ? `,\n      "responseMimeType": "application/json",\n      "responseSchema": ${JSON.stringify(jsonSchema)}` : ''}
+  const safeModelPattern = isOpenAI ? /^[a-zA-Z0-9._:-]{1,100}$/ : /^[a-zA-Z0-9._-]{1,80}$/;
+  const safeModel =
+    safeModelPattern.test(modelInput) && !modelInput.includes('..')
+      ? modelInput
+      : (isOpenAI ? 'gpt-4o' : 'gemini-3.8-flash');
+
+  const safeTemp = parseFiniteClamped(temperature, 0.7, 0, 2);
+  const safeTopP = parseFiniteClamped(topP, 0.95, 0, 1);
+
+  let parsedSchema = null;
+  if (jsonSchema && typeof jsonSchema === 'object') {
+    parsedSchema = jsonSchema;
+  } else if (typeof jsonSchema === 'string' && jsonSchema.trim()) {
+    try {
+      const candidate = JSON.parse(jsonSchema);
+      if (candidate && typeof candidate === 'object') parsedSchema = candidate;
+    } catch {
+      parsedSchema = null;
     }
-  }'`;
+  }
+
+  const openAIPayload = {
+    model: safeModel,
+    temperature: safeTemp,
+    top_p: safeTopP,
+    messages: [
+      ...(safeSystem ? [{ role: 'system', content: safeSystem }] : []),
+      { role: 'user', content: safePrompt },
+    ],
+    ...(parsedSchema ? { response_format: { type: 'json_object' } } : {}),
+  };
+
+  const geminiPayload = {
+    contents: [{ role: 'user', parts: [{ text: safePrompt }] }],
+    ...(safeSystem ? { systemInstruction: { parts: [{ text: safeSystem }] } } : {}),
+    generationConfig: {
+      temperature: safeTemp,
+      topP: safeTopP,
+      ...(parsedSchema
+        ? { responseMimeType: 'application/json', responseSchema: parsedSchema }
+        : {}),
+    },
+  };
+
+  // cURL snippet (POSIX single-quoted to prevent shell expansion & apostrophe breakage)
+  const curlSnippet = isOpenAI
+    ? `curl https://api.openai.com/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $OPENAI_API_KEY" \\\n  -d ${shellQuote(JSON.stringify(openAIPayload, null, 2))}`
+    : `curl ${shellQuote(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`)} \\\n  -H "Content-Type: application/json" \\\n  -H "x-goog-api-key: $GEMINI_API_KEY" \\\n  -d ${shellQuote(JSON.stringify(geminiPayload, null, 2))}`;
 
   // TypeScript snippet
+  const openAITsMessages = [
+    ...(safeSystem ? [`      { role: 'system', content: ${JSON.stringify(safeSystem)} },`] : []),
+    `      { role: 'user', content: ${JSON.stringify(safePrompt)} },`,
+  ].join('\n');
+
+  const openAITsFormat = parsedSchema
+    ? `\n    response_format: { type: 'json_object' },`
+    : '';
+
+  const geminiTsExtras = [
+    safeSystem ? `      systemInstruction: ${JSON.stringify(safeSystem)},` : '',
+    parsedSchema
+      ? `      responseMimeType: 'application/json',\n      responseSchema: ${JSON.stringify(parsedSchema, null, 6)},`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   const tsSnippet = isOpenAI
     ? `import OpenAI from 'openai';
 
@@ -758,14 +851,12 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
 async function runPrompt() {
   const completion = await openai.chat.completions.create({
-    model: '${targetModel}',
-    temperature: ${temperature},
-    top_p: ${topP},
+    model: ${JSON.stringify(safeModel)},
+    temperature: ${safeTemp},
+    top_p: ${safeTopP},
     messages: [
-      ${systemPrompt ? `{ role: 'system', content: ${JSON.stringify(systemPrompt)} },` : ''}
-      { role: 'user', content: ${JSON.stringify(promptText)} },
-    ],
-    ${jsonSchema ? `response_format: { type: 'json_object' },` : ''}
+${openAITsMessages}
+    ],${openAITsFormat}
   });
 
   console.log(completion.choices[0].message.content);
@@ -778,13 +869,11 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 async function runPrompt() {
   const response = await ai.models.generateContent({
-    model: '${targetModel}',
-    contents: ${JSON.stringify(promptText)},
+    model: ${JSON.stringify(safeModel)},
+    contents: ${JSON.stringify(safePrompt)},
     config: {
-      temperature: ${temperature},
-      topP: ${topP},
-      ${systemPrompt ? `systemInstruction: ${JSON.stringify(systemPrompt)},` : ''}
-      ${jsonSchema ? `responseMimeType: 'application/json',\n      responseSchema: ${JSON.stringify(jsonSchema, null, 6)},` : ''}
+      temperature: ${safeTemp},
+      topP: ${safeTopP},${geminiTsExtras ? `\n${geminiTsExtras}` : ''}
     }
   });
 
@@ -793,7 +882,26 @@ async function runPrompt() {
 
 runPrompt();`;
 
-  // Python snippet
+  // Python snippet (uses json.loads for schemas so JSON true/false/null stays valid Python)
+  const openAIPyMessages = [
+    ...(safeSystem ? [`        {"role": "system", "content": ${JSON.stringify(safeSystem)}},`] : []),
+    `        {"role": "user", "content": ${JSON.stringify(safePrompt)}},`,
+  ].join('\n');
+
+  const openAIPyFormat = parsedSchema
+    ? `\n    response_format={"type": "json_object"},`
+    : '';
+
+  const geminiPyJsonImport = parsedSchema ? 'import json\n' : '';
+  const geminiPyExtras = [
+    safeSystem ? `        system_instruction=${JSON.stringify(safeSystem)},` : '',
+    parsedSchema
+      ? `        response_mime_type="application/json",\n        response_schema=json.loads(${JSON.stringify(JSON.stringify(parsedSchema))}),`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   const pythonSnippet = isOpenAI
     ? `import os
 from openai import OpenAI
@@ -801,31 +909,27 @@ from openai import OpenAI
 client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
 
 response = client.chat.completions.create(
-    model="${targetModel}",
-    temperature=${temperature},
-    top_p=${topP},
+    model=${JSON.stringify(safeModel)},
+    temperature=${safeTemp},
+    top_p=${safeTopP},
     messages=[
-        ${systemPrompt ? `{"role": "system", "content": ${JSON.stringify(systemPrompt)}},` : ''}
-        {"role": "user", "content": ${JSON.stringify(promptText)}},
-    ],
-    ${jsonSchema ? `response_format={"type": "json_object"},` : ''}
+${openAIPyMessages}
+    ],${openAIPyFormat}
 )
 
 print(response.choices[0].message.content)`
-    : `from google import genai
+    : `${geminiPyJsonImport}from google import genai
 from google.genai import types
 import os
 
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 response = client.models.generate_content(
-    model="${targetModel}",
-    contents=${JSON.stringify(promptText)},
+    model=${JSON.stringify(safeModel)},
+    contents=${JSON.stringify(safePrompt)},
     config=types.GenerateContentConfig(
-        temperature=${temperature},
-        top_p=${topP},
-        ${systemPrompt ? `system_instruction=${JSON.stringify(systemPrompt)},` : ''}
-        ${jsonSchema ? `response_mime_type="application/json",\n        response_schema=${JSON.stringify(jsonSchema)},` : ''}
+        temperature=${safeTemp},
+        top_p=${safeTopP},${geminiPyExtras ? `\n${geminiPyExtras}` : ''}
     ),
 )
 

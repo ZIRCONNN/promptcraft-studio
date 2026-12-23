@@ -1,10 +1,15 @@
 // Shared LLM proxy handler for both serverless Vercel function (api/gemini.js)
 // and local dev server (dev-api.mjs).
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const MAX_PROMPT_CHARS = 30_000;
+const MAX_REQUEST_BYTES = 300_000;
 const UPSTREAM_TIMEOUT_MS = 60_000;
+
+const ALLOWED_PROVIDERS = new Set(['gemini', 'openai', 'anthropic']);
+const SAFE_GEMINI_MODEL_RE = /^[a-zA-Z0-9._-]{1,80}$/;
+const SAFE_EXT_MODEL_RE = /^[a-zA-Z0-9._:-]{1,120}$/;
 
 // Sibling fallback chain for high-demand (503/429/404) conditions
 export const MODEL_FALLBACK_CHAINS = {
@@ -90,10 +95,69 @@ export const json = (body, status = 200, headers = {}) =>
   });
 
 export function codeMatches(given, expected) {
-  if (typeof given !== 'string' || !expected) return false;
-  const a = Buffer.from(given);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (typeof given !== 'string' || typeof expected !== 'string' || !expected) return false;
+  const a = createHash('sha256').update(given).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+const SSE_HEADERS = {
+  'Content-Type': 'text/event-stream',
+  'Cache-Control': 'no-cache, no-transform',
+  Connection: 'keep-alive',
+  'X-Accel-Buffering': 'no',
+};
+
+/**
+ * Buffers partial SSE lines across TCP chunks, emits normalized JSON events,
+ * and guarantees exactly one trailing `data: [DONE]`.
+ */
+function createSseTransform(extractLineEvents, onStart) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let sentDone = false;
+
+  const processLine = (line, ctrl) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data: ')) return;
+    const dataStr = trimmed.slice(6);
+    const events = extractLineEvents(dataStr);
+    for (const evt of events) {
+      if (evt === '[DONE]') {
+        if (!sentDone) {
+          sentDone = true;
+          ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
+        }
+      } else {
+        ctrl.enqueue(encoder.encode(`data: ${JSON.stringify(evt)}\n\n`));
+      }
+    }
+  };
+
+  return new TransformStream({
+    start(ctrl) {
+      if (onStart) onStart(ctrl, encoder);
+    },
+    transform(chunk, ctrl) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(line, ctrl);
+      }
+    },
+    flush(ctrl) {
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processLine(buffer, ctrl);
+      }
+      if (!sentDone) {
+        sentDone = true;
+        ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
+      }
+    },
+  });
 }
 
 /**
@@ -103,11 +167,12 @@ export function codeMatches(given, expected) {
 export async function handleLlmRequest(request) {
   const defaultApiKey = process.env.GEMINI_API_KEY;
   const configuredAccessCode = process.env.ACCESS_CODE;
-  const byokKey = request.headers.get('x-byok-key');
+  const trimmedAccessCode = typeof configuredAccessCode === 'string' ? configuredAccessCode.trim() : '';
+  const byokKey = (request.headers.get('x-byok-key') ?? '').trim();
 
   // Rate limit public default demo key (15 requests per 60s per IP)
   if (!byokKey) {
-    const forwarded = request.headers.get('x-forwarded-for');
+    const forwarded = request.headers.get('x-vercel-forwarded-for') || request.headers.get('x-forwarded-for');
     const clientIp = forwarded ? forwarded.split(',')[0].trim() : 'client-ip';
     if (isRateLimited(clientIp)) {
       return json(
@@ -120,11 +185,16 @@ export async function handleLlmRequest(request) {
 
   // Only enforce access code verification when ACCESS_CODE is configured and non-empty,
   // and no client-provided BYOK key was supplied.
-  if (configuredAccessCode && configuredAccessCode.trim() !== '' && !byokKey) {
+  if (trimmedAccessCode && !byokKey) {
     const providedCode = request.headers.get('x-access-code');
-    if (!codeMatches(providedCode, configuredAccessCode)) {
+    if (!codeMatches(providedCode, trimmedAccessCode)) {
       return json({ error: 'Access code required.' }, 401);
     }
+  }
+
+  const contentLength = Number(request.headers.get('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    return json({ error: 'Request body too large.' }, 413);
   }
 
   let body;
@@ -144,7 +214,11 @@ export async function handleLlmRequest(request) {
 
   // Determine provider: explicitly passed or inferred from model name
   const modelStr = typeof requestedModel === 'string' ? requestedModel.trim() : '';
-  const provider = requestedProvider || (modelStr.includes('gpt') ? 'openai' : modelStr.includes('claude') ? 'anthropic' : 'gemini');
+  const explicitProvider = typeof requestedProvider === 'string' ? requestedProvider.trim().toLowerCase() : '';
+  if (explicitProvider && !ALLOWED_PROVIDERS.has(explicitProvider)) {
+    return json({ error: 'Invalid provider.' }, 400);
+  }
+  const provider = explicitProvider || (modelStr.includes('gpt') ? 'openai' : modelStr.includes('claude') ? 'anthropic' : 'gemini');
 
   // 1. OpenAI BYOK Routing
   if (provider === 'openai') {
@@ -152,11 +226,18 @@ export async function handleLlmRequest(request) {
     if (!apiKey) return json({ error: 'OpenAI API key required.' }, 400);
 
     const model = modelStr || 'gpt-4o';
+    if (!SAFE_EXT_MODEL_RE.test(model) || model.includes('..')) {
+      return json({ error: 'Invalid model ID format.' }, 400);
+    }
+
     const isStreaming = stream === true && mode === 'run';
     const messages = [];
     const { system } = MODES[mode];
     if (system) messages.push({ role: 'system', content: system });
     messages.push({ role: 'user', content: userQuery });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 
     try {
       const openAiRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -170,6 +251,7 @@ export async function handleLlmRequest(request) {
           messages,
           stream: isStreaming,
         }),
+        signal: controller.signal,
       });
 
       if (!openAiRes.ok) {
@@ -178,42 +260,21 @@ export async function handleLlmRequest(request) {
       }
 
       if (isStreaming) {
-        const encoder = new TextEncoder();
-        const decoder = new TextDecoder();
-        const transformStream = new TransformStream({
-          transform(chunk, ctrl) {
-            const textChunk = decoder.decode(chunk, { stream: true });
-            const lines = textChunk.split('\n');
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith('data: ')) {
-                const dataStr = trimmed.slice(6);
-                if (dataStr === '[DONE]') {
-                  ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
-                  return;
-                }
-                try {
-                  const parsed = JSON.parse(dataStr);
-                  const delta = parsed?.choices?.[0]?.delta?.content;
-                  if (delta) {
-                    ctrl.enqueue(encoder.encode(`data: ${JSON.stringify({ text: delta })}\n\n`));
-                  }
-                } catch {}
-              }
-            }
-          },
-          flush(ctrl) {
-            ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
-          },
+        clearTimeout(timer);
+        const transformStream = createSseTransform((dataStr) => {
+          if (dataStr === '[DONE]') return ['[DONE]'];
+          try {
+            const parsed = JSON.parse(dataStr);
+            const delta = parsed?.choices?.[0]?.delta?.content;
+            return delta ? [{ text: delta }] : [];
+          } catch {
+            return [];
+          }
         });
 
         return new Response(openAiRes.body.pipeThrough(transformStream), {
           status: 200,
-          headers: {
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache, no-transform',
-            'Connection': 'keep-alive',
-          },
+          headers: SSE_HEADERS,
         });
       }
 
@@ -221,8 +282,11 @@ export async function handleLlmRequest(request) {
       const content = resData?.choices?.[0]?.message?.content || '';
       return json({ text: content });
     } catch (openAiErr) {
+      if (openAiErr?.name === 'AbortError') return json({ error: 'Request timed out.' }, 504);
       console.error('OpenAI proxy error:', openAiErr);
       return json({ error: openAiErr?.message || 'OpenAI request failed.' }, 502);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -232,8 +296,15 @@ export async function handleLlmRequest(request) {
     if (!apiKey) return json({ error: 'Anthropic API key required.' }, 400);
 
     const model = modelStr || 'claude-3-5-sonnet-20241022';
+    if (!SAFE_EXT_MODEL_RE.test(model) || model.includes('..')) {
+      return json({ error: 'Invalid model ID format.' }, 400);
+    }
+
     const isStreaming = stream === true && mode === 'run';
     const { system } = MODES[mode];
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 
     try {
       const anthropicRes = await fetch('https://api.anthropic.com/v1/messages', {
@@ -250,6 +321,7 @@ export async function handleLlmRequest(request) {
           messages: [{ role: 'user', content: userQuery }],
           stream: isStreaming,
         }),
+        signal: controller.signal,
       });
 
       if (!anthropicRes.ok) {
@@ -258,39 +330,23 @@ export async function handleLlmRequest(request) {
       }
 
       if (isStreaming) {
-        const encoder = new TextEncoder();
-        const decoder = new TextDecoder();
-        const transformStream = new TransformStream({
-          transform(chunk, ctrl) {
-            const textChunk = decoder.decode(chunk, { stream: true });
-            const lines = textChunk.split('\n');
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith('data: ')) {
-                const dataStr = trimmed.slice(6);
-                try {
-                  const parsed = JSON.parse(dataStr);
-                  if (parsed?.type === 'content_block_delta' && parsed?.delta?.text) {
-                    ctrl.enqueue(encoder.encode(`data: ${JSON.stringify({ text: parsed.delta.text })}\n\n`));
-                  } else if (parsed?.type === 'message_stop') {
-                    ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
-                  }
-                } catch {}
-              }
+        clearTimeout(timer);
+        const transformStream = createSseTransform((dataStr) => {
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (parsed?.type === 'content_block_delta' && parsed?.delta?.text) {
+              return [{ text: parsed.delta.text }];
             }
-          },
-          flush(ctrl) {
-            ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
-          },
+            if (parsed?.type === 'message_stop') return ['[DONE]'];
+          } catch {
+            // ignore non-JSON SSE keepalives
+          }
+          return [];
         });
 
         return new Response(anthropicRes.body.pipeThrough(transformStream), {
           status: 200,
-          headers: {
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache, no-transform',
-            'Connection': 'keep-alive',
-          },
+          headers: SSE_HEADERS,
         });
       }
 
@@ -298,8 +354,11 @@ export async function handleLlmRequest(request) {
       const content = resData?.content?.[0]?.text || '';
       return json({ text: content });
     } catch (anthropicErr) {
+      if (anthropicErr?.name === 'AbortError') return json({ error: 'Request timed out.' }, 504);
       console.error('Anthropic proxy error:', anthropicErr);
       return json({ error: anthropicErr?.message || 'Anthropic request failed.' }, 502);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -307,17 +366,18 @@ export async function handleLlmRequest(request) {
   const apiKey = byokKey || defaultApiKey;
   if (!apiKey) return json({ error: 'Server is not configured.' }, 500);
 
-  // Model sanitization: normalize model identifier by stripping any leading 'models/'
   let model = DEFAULT_MODEL;
   if (typeof requestedModel === 'string' && requestedModel.trim()) {
     const clean = requestedModel.trim().replace(/^models\//, '');
-    if (clean.startsWith('gemini-') || clean.length > 0) {
+    if (clean.length > 0) {
       model = clean;
     }
   }
 
-  // Ensure model is normalized without models/ prefix
   const cleanModel = model.replace(/^models\//, '');
+  if (!SAFE_GEMINI_MODEL_RE.test(cleanModel) || cleanModel.includes('..')) {
+    return json({ error: 'Invalid model ID format.' }, 400);
+  }
 
   const { system, schema } = MODES[mode];
   const payload = { contents: [{ role: 'user', parts: [{ text: userQuery }] }] };
@@ -328,8 +388,9 @@ export async function handleLlmRequest(request) {
 
   const isStreaming = stream === true && mode === 'run';
 
-  // Model fallback chain: primary model followed by sibling models if 503/429/404 occurs
-  const candidateModels = MODEL_FALLBACK_CHAINS[cleanModel] || [cleanModel, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  const candidateModels = Object.hasOwn(MODEL_FALLBACK_CHAINS, cleanModel)
+    ? MODEL_FALLBACK_CHAINS[cleanModel]
+    : [cleanModel, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
   const overallController = new AbortController();
   const overallTimer = setTimeout(() => overallController.abort(), UPSTREAM_TIMEOUT_MS);
@@ -343,9 +404,10 @@ export async function handleLlmRequest(request) {
     modelLoop:
     for (const candidateModel of candidateModels) {
       activeModelServed = candidateModel;
+      const encodedModel = encodeURIComponent(candidateModel);
       const upstreamUrl = isStreaming
-        ? `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:streamGenerateContent?alt=sse`
-        : `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent`;
+        ? `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:streamGenerateContent?alt=sse`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:generateContent`;
 
       for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
         if (overallController.signal.aborted) {
@@ -376,19 +438,15 @@ export async function handleLlmRequest(request) {
 
           console.warn(`Gemini upstream error on model ${candidateModel} (attempt ${attempt + 1}) — status: ${res.status}, body: ${rawText.slice(0, 500)}`);
 
-          // Retry 503 (high demand), 429 (rate limit), and 404 (model not found on key)
           const isRetryable = res.status === 503 || res.status === 429 || res.status === 404;
           if (!isRetryable) {
-            // Non-transient client error (e.g. 400 Bad Request) - fail immediately without fallback
             return json({ error: lastErrorText }, res.status >= 500 ? 502 : res.status);
           }
 
-          // If 404 (model unavailable), don't waste time retrying same model, break directly to next model
           if (res.status === 404) {
             break;
           }
 
-          // If retry attempts remain for this model, back off with random jitter
           if (attempt < RETRY_DELAYS_MS.length) {
             const delayBase = RETRY_DELAYS_MS[attempt];
             const jitter = Math.random() * 500;
@@ -411,63 +469,45 @@ export async function handleLlmRequest(request) {
       return json({ error: lastErrorText }, lastStatus >= 500 ? 502 : lastStatus);
     }
 
-    // Streaming response pipeline (SSE)
     if (isStreaming) {
       clearTimeout(overallTimer);
-      const encoder = new TextEncoder();
-      const decoder = new TextDecoder();
       const wasFallback = activeModelServed !== cleanModel;
 
-      const transformStream = new TransformStream({
-        start(ctrl) {
-          // If fallback occurred, notify frontend via metadata SSE event
+      const transformStream = createSseTransform(
+        (dataStr) => {
+          if (dataStr === '[DONE]') return ['[DONE]'];
+          try {
+            const data = JSON.parse(dataStr);
+            const parts = data?.candidates?.[0]?.content?.parts ?? [];
+            const deltaText = parts
+              .filter((p) => typeof p.text === 'string' && !p.thought)
+              .map((p) => p.text)
+              .join('');
+            return deltaText ? [{ text: deltaText }] : [];
+          } catch {
+            return [];
+          }
+        },
+        (ctrl, encoder) => {
           if (wasFallback) {
-            ctrl.enqueue(encoder.encode(`data: ${JSON.stringify({ fallbackModel: activeModelServed, originalModel: cleanModel })}\n\n`));
+            ctrl.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ fallbackModel: activeModelServed, originalModel: cleanModel })}\n\n`
+              )
+            );
           }
-        },
-        transform(chunk, ctrl) {
-          const textChunk = decoder.decode(chunk, { stream: true });
-          const lines = textChunk.split('\n');
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith('data: ')) {
-              const jsonStr = trimmed.slice(6);
-              try {
-                const data = JSON.parse(jsonStr);
-                const parts = data?.candidates?.[0]?.content?.parts ?? [];
-                const deltaText = parts
-                  .filter((p) => typeof p.text === 'string' && !p.thought)
-                  .map((p) => p.text)
-                  .join('');
-
-                if (deltaText) {
-                  ctrl.enqueue(encoder.encode(`data: ${JSON.stringify({ text: deltaText })}\n\n`));
-                }
-              } catch {
-                // partial SSE JSON chunk, will resolve on next boundary
-              }
-            }
-          }
-        },
-        flush(ctrl) {
-          ctrl.enqueue(encoder.encode('data: [DONE]\n\n'));
-        },
-      });
+        }
+      );
 
       return new Response(lastResponse.body.pipeThrough(transformStream), {
         status: 200,
         headers: {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache, no-transform',
-          'Connection': 'keep-alive',
-          'X-Accel-Buffering': 'no',
+          ...SSE_HEADERS,
           ...(wasFallback ? { 'X-Fallback-Model': activeModelServed } : {}),
         },
       });
     }
 
-    // Non-streaming JSON response pipeline
     const data = await lastResponse.json();
     if (data?.promptFeedback?.blockReason) {
       return json({ error: 'The prompt was blocked by safety filters.' }, 400);
